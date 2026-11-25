@@ -75,9 +75,9 @@ export function skyMesh(sunDir: Vector3, d: Daylight, o: { clouds: boolean; disc
  * which the smoothing and the glow then read; otherwise it would be worked out again for each. It is smoothed before the glow is
  * added, so that the glow is of the smooth picture.)
  */
-export function airPipeline(renderer: WebGPURenderer, scene: Scene, camera: PerspectiveCamera, o: { clouds: number; occlusion: boolean; temporal: boolean; mirrors: boolean; bloom: boolean }): { atmosphere: Atmosphere; pipeline: RenderPipeline } {
+export function airPipeline(renderer: WebGPURenderer, scene: Scene, camera: PerspectiveCamera, o: { clouds: number; occlusion: boolean; temporal: boolean; mirrors: boolean; bloom: boolean; cloudScale?: number }): { atmosphere: Atmosphere; pipeline: RenderPipeline } {
   const pipeline = new RenderPipeline(renderer);
-  const atmosphere = new Atmosphere(scene, camera, renderer, Math.max(1, o.clouds), { occlusion: o.occlusion, temporal: o.temporal, mirrors: o.mirrors });
+  const atmosphere = new Atmosphere(scene, camera, renderer, Math.max(1, o.clouds), { occlusion: o.occlusion, temporal: o.temporal, mirrors: o.mirrors, cloudScale: o.cloudScale ?? 0.5 });
   const aired = rtt(atmosphere.node);
   const smooth: typeof aired = o.temporal ? smoothOverFrames(aired, atmosphere, camera) : aired;
   pipeline.outputNode = o.bloom ? smooth.add(bloom(smooth, 0.14, 0.5, 1.8)) : smooth;

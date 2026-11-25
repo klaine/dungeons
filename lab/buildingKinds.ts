@@ -54,7 +54,7 @@ export interface Item {
   /** Of a timber house: it is an inn, and hangs out a sign. */
   inn?: boolean;
   /**
-   * How worn it is, where its kind weathers: 0 new, 1 as the game builds it (render come away, brick flaked, stone chipped, timber
+   * How worn it is, where its kind weathers: 0 new, `GAME_WEAR` (0.6) as the game builds it, 1 the wear first given (render come away, brick flaked, stone chipped, timber
    * faded, paint peeling, roofs mossed), up to 4, derelict (`makeSiteMaterial`'s `wear`). Not given, as the rest.
    */
   wear?: number;

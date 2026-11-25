@@ -1,6 +1,6 @@
 import {
-  CubeTexture, Data3DTexture, DepthTexture, DoubleSide, FloatType, MaterialBlending, Matrix4, MeshBasicMaterial, NearestFilter, Object3D,
-  OrthographicCamera, PerspectiveCamera, RedFormat, Scene, UnsignedByteType, Vector3, Vector4, WebGPUCoordinateSystem,
+  CubeTexture, Data3DTexture, DepthTexture, DoubleSide, FloatType, HalfFloatType, MaterialBlending, Matrix4, MeshBasicMaterial, NearestFilter, Object3D,
+  OrthographicCamera, PerspectiveCamera, RedFormat, Scene, UnsignedByteType, Vector2, Vector3, Vector4, WebGPUCoordinateSystem,
 } from 'three';
 import { BlendMode, NodeBuilder, NodeMaterial, QuadMesh, RenderTarget, WebGPURenderer } from 'three/webgpu';
 import * as TSL from 'three/tsl';
@@ -312,6 +312,11 @@ export class Atmosphere {
   private frame = 0;
   private meterTarget = new RenderTarget(16, 9, { type: UnsignedByteType, depthBuffer: false });
   private meterQuad: QuadMesh;
+  /** The clouds against the open sky, reckoned at a share of the view's points (`cloudScale`): null where they are reckoned at each. */
+  private cloudTarget: RenderTarget | null = null;
+  private cloudQuad: QuadMesh | null = null;
+  private cloudScale = 1;
+  private drawn = new Vector2();
 
   /** Whether the picture is smoothed over the frames (`temporal`, below). */
   readonly temporal: boolean;
@@ -324,8 +329,11 @@ export class Atmosphere {
    * times, and with it how far each point has moved on the screen since the frame before; and whatever is reckoned from a pattern of
    * noise across the picture, the steps through cloud and mist and the hollows of what is seen, takes a new pattern each frame, so that
    * the patterns are averaged away. Otherwise each point is drawn four times, so that edges are smooth and leaves cut out by coverage.
+   *
+   * `cloudScale`: the share of the view's points across, and down, at which the clouds against the open sky are reckoned (below); 1,
+   * as it was, reckons them at every point.
    */
-  constructor(private scene: Scene, private camera: PerspectiveCamera, private renderer: WebGPURenderer, cloudSteps = 28, o: { occlusion?: boolean; temporal?: boolean; mirrors?: boolean } = {}) {
+  constructor(private scene: Scene, private camera: PerspectiveCamera, private renderer: WebGPURenderer, cloudSteps = 28, o: { occlusion?: boolean; temporal?: boolean; mirrors?: boolean; cloudScale?: number } = {}) {
     const temporal = (this.temporal = o.temporal === true);
     this.scenePass = pass(scene, camera, { samples: temporal ? 0 : 4 });
     // (And beside them, how nearly a mirror each point is and which way it faces, where its material says so: see `mirrors` below.)
@@ -438,6 +446,32 @@ export class Atmosphere {
       return select(inside, step(min(deep, 1).sub(bias), (texture(map, at) as N).level(0)), 1);
     };
     const ign = (p: N): N => fract(fract(dot(p, vec2(0.06711056, 0.00583715))).mul(52.9829189));
+    // The clouds against the open sky, reckoned in a picture of their own at a share of the view's points across and down
+    // (`cloudScale`) and read back smoothed, in place of walking through the cloud at every point of the view. That walk was some three
+    // quarters of what the air cost a point, more than the whole of what is built and the land in a city seen from its harbour
+    // (`docs/04-look.md`, *What a city's frame costs*). A cloud against open sky is the same whatever stands in front of it (its walk
+    // goes on without end), so its picture needs no depths and is read back as it is. Cloud in front of the land, which stops at the
+    // land, is still walked point by point, as are the clouds' shadows.
+    const scale = (this.cloudScale = Math.min(1, Math.max(0.125, o.cloudScale ?? 1)));
+    let skyCloud = (rd: N, dither: N): N => sky.cloudMarch(u.uCamPos, rd, dither, float(1e9));
+    if (scale < 1) {
+      const target = (this.cloudTarget = new RenderTarget(1, 1, { type: HalfFloatType, depthBuffer: false }));
+      const m = new NodeMaterial();
+      m.depthTest = false;
+      m.depthWrite = false;
+      m.fragmentNode = Fn(() => {
+        const out: N = vec4(0, 0, 0, 1).toVar();
+        If(u.uCloudOn.greaterThan(0.5), () => {
+          // (The way this point of the small picture looks: any depth along it gives the same.)
+          const rd: N = normalize(u.uInvView.mul(vec4(getViewPosition(screenUV, float(0.5), u.uInvProj), 0)).xyz).toVar();
+          out.assign(sky.cloudMarch(u.uCamPos, rd, ign(screenCoordinate.xy.add(u.uFrame.mul(5.588))), float(1e9)));
+        });
+        return out;
+      })();
+      this.cloudQuad = new QuadMesh(m);
+      const read: N = texture(target.texture);
+      skyCloud = () => read.sample(screenUV);
+    }
 
     /**
      * The hollows of what is seen. Light comes from all round, and less of it gets in among the blades of a meadow, under a
@@ -740,7 +774,7 @@ export class Atmosphere {
           });
           If(u.uCloudOn.greaterThan(0.5), () => {
             const ci: N = sky.cirrus(u.uCamPos, rd).toVar();
-            const cloud: N = sky.cloudMarch(u.uCamPos, rd, dither, float(1e9)).toVar();
+            const cloud: N = skyCloud(rd, dither).toVar();
             // (At an edge, over the sky's share alone.)
             col.addAssign(select(edgeSky.lessThan(0), cloudOverSky(col, ci, cloud), cloudOverSky(edgeCol, ci, cloud).mul(edgeSky)));
           });
@@ -757,7 +791,7 @@ export class Atmosphere {
         // And on the near thing's side of an edge, the cloud over the sky's share of it.
         If(open.not().and(edgeSky.greaterThan(0.02)), () => {
           const ci: N = sky.cirrus(u.uCamPos, rd).toVar();
-          const cloud: N = sky.cloudMarch(u.uCamPos, rd, dither, float(1e9)).toVar();
+          const cloud: N = skyCloud(rd, dither).toVar();
           col.addAssign(cloudOverSky(edgeCol, ci, cloud).mul(edgeSky));
         });
         if (mirrors) mirrored(col, view, depth, dither);
@@ -904,6 +938,16 @@ export class Atmosphere {
     u.uInvView.value.copy(this.camera.matrixWorld);
     u.uCamPos.value.setFromMatrixPosition(this.camera.matrixWorld);
     u.uFrame.value = this.frame++ % 64;
+    // The clouds against the sky, drawn small for the air to read (see `cloudScale`), sized afresh with the view.
+    if (this.cloudQuad && this.cloudTarget && u.uCloudOn.value > 0.5 && u.uEnabled.value > 0.5) {
+      const r = this.renderer, size = r.getDrawingBufferSize(this.drawn);
+      const w = Math.max(1, Math.round(size.x * this.cloudScale)), h = Math.max(1, Math.round(size.y * this.cloudScale));
+      if (this.cloudTarget.width !== w || this.cloudTarget.height !== h) this.cloudTarget.setSize(w, h);
+      const was = r.getRenderTarget();
+      r.setRenderTarget(this.cloudTarget);
+      this.cloudQuad.render(r);
+      r.setRenderTarget(was);
+    }
   }
 
   /**

@@ -24,7 +24,7 @@ import { Building, Hour, SKIES, Stone } from '../src/core/site';
 import { solids as plainSolids } from '../src/render/buildings';
 import { MeshBuilder } from '../src/render/geom/meshBuilder';
 import { Atmosphere } from '../src/render/post';
-import { makeGroundMaterial, makePaneMaterial, makeRockMaterial, makeSiteMaterial, makeWindowMaterial, renderUniforms, siteUniforms, windowUniforms } from '../src/render/siteMaterial';
+import { makeGroundMaterial, makePaneMaterial, makeRockMaterial, makeSiteMaterial, makeWindowMaterial, renderUniforms, GAME_WEAR, siteUniforms, windowUniforms } from '../src/render/siteMaterial';
 import { cullCards, makeCards, paintCards, vegetationRange, vegetationUniforms } from '../src/render/vegetation';
 import { CardSet } from '../src/render/scene';
 import { acceleratedRaycast, MeshBVH } from 'three-mesh-bvh';
@@ -412,7 +412,7 @@ async function start(): Promise<void> {
    */
   const buildingMaterials = (weathered: boolean, wear?: { value: number }): Record<string, Material> => makeBuiltMaterials({ ...T, castle: castleStone }, { weathered, wear });
   if (query.get('chips') === '0') state.weathered = false;
-  renderUniforms.uChips.value = state.weathered ? 1 : 0;
+  renderUniforms.uChips.value = state.weathered ? GAME_WEAR : 0;
   const materials: Record<string, Material> = {
     ...buildingMaterials(state.weathered),
     leaf: makeSiteMaterial(T.moss, T.moss, { normalScale: 2.4 }),
@@ -439,7 +439,7 @@ async function start(): Promise<void> {
    * differently worn, and every point of a mesh's fields already says something else.)
    */
   const worn = new Map<number, { u: { value: number }; made: Record<string, Material> }>();
-  const wearShown = (it: Item) => (state.weathered ? it.wear ?? 1 : 0);
+  const wearShown = (it: Item) => (state.weathered ? it.wear ?? GAME_WEAR : 0);
   const materialFor = (it: Item | undefined, name: string): Material => {
     if (state.clay || !it || it.wear === undefined || !weathers(it.kind)) return materialOf(name);
     let own = worn.get(it.id);
@@ -453,7 +453,7 @@ async function start(): Promise<void> {
     const made = buildingMaterials(on);
     for (const k of Object.keys(made)) materials[k]?.dispose();
     Object.assign(materials, made);
-    renderUniforms.uChips.value = on ? 1 : 0;
+    renderUniforms.uChips.value = on ? GAME_WEAR : 0;
     for (const id of [...worn.keys()]) unwear(id);
     dress();
   };
@@ -1656,14 +1656,14 @@ async function start(): Promise<void> {
     // How worn it is, where its kind weathers: its own materials' uniform moved as the slider goes, nothing built again.
     if (weathers(it.kind)) {
       el('h3', selBox, 'Wear');
-      slider(selBox, list, 'Worn', 0, 4, 0.05, () => it.wear ?? 1, (v) => {
+      slider(selBox, list, 'Worn', 0, 4, 0.05, () => it.wear ?? GAME_WEAR, (v) => {
         const first = it.wear === undefined;
         it.wear = v;
         if (first) dress();
         const own = worn.get(it.id);
         if (own) own.u.value = wearShown(it);
       }, { done: commit, title: 'How worn it is: render come away, brick flaked and its mortar raked, stone chipped, timber faded and paint peeling, roofs mossed, rain streaks. 0 new from the builder, 1 as the game builds it, 4 derelict: render mostly gone, the joints raked deep, the timber grey and rotten, paint all but gone, the roof dark and broken, the walls grimed and grown over' });
-      el('p', selBox, '0 new, 1 as the game builds it, 4 derelict.').className = 'note';
+      el('p', selBox, `0 new, ${GAME_WEAR} as the game builds it, 1 the wear first given, 4 derelict.`).className = 'note';
       buttons(selBox, [['As the rest', () => { delete it.wear; unwear(it.id); dress(); reflect(); commit(); }, 'Worn as everything else is: as the game builds it, or new where weathered is off under Scene']]);
       if (!state.weathered) el('p', selBox, 'Weathered is off under Scene: everything is shown new.').className = 'note';
     }

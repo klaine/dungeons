@@ -14,7 +14,7 @@ import { airPipeline, Daylight, driftClouds, lightAir, QUALITY, qualityChosen, s
 import { edgeAt, insideOf, joinLine } from '../core/valley';
 import { buildingPlans } from '../maps/buildingPlan';
 import { BUILT_SURFACES, builtSurfaceSize, makeBuiltMaterials, makeWindowFor, type BuiltSurface } from '../render/builtMaterials';
-import { edgeUniforms, farUniforms, groundUniforms, nearFarUniforms, makeFarMaterial, makeGroundMaterial, makePaneMaterial, makePropMaterial, makeRockMaterial, makeSiteMaterial, makeStainedMaterial, makeWindowMaterial, windowUniforms, glassUniforms, rockUniforms, paveUniforms, renderUniforms, lampUniforms, setLamps, setPaving, siteUniforms, snowUniforms, weatherUniforms } from '../render/siteMaterial';
+import { edgeUniforms, farUniforms, groundUniforms, nearFarUniforms, makeFarMaterial, makeGroundMaterial, makePaneMaterial, makePropMaterial, makeRockMaterial, makeSiteMaterial, makeStainedMaterial, makeWindowMaterial, windowUniforms, glassUniforms, rockUniforms, paveUniforms, renderUniforms, GAME_WEAR, lampUniforms, setLamps, setPaving, siteUniforms, snowUniforms, weatherUniforms } from '../render/siteMaterial';
 import { ROCK } from '../render/geom/rockForms';
 import { doneGenerating, generateTextureSet } from '../render/textures';
 import { exportInk, exportJson, exportModel, exportPlan, inkCanvas, modelGlb, planCanvas, siteJson } from '../export/exporter';
@@ -222,7 +222,7 @@ async function start(): Promise<void> {
   // ------------------------------------------------------------------ materials
   const texSize = num('tex', quality.tex);
   edgeUniforms.uEdges.value = num('edges', 1);
-  renderUniforms.uChips.value = num('chips', 1);
+  renderUniforms.uChips.value = num('chips', GAME_WEAR);
   chamfering.on = num('edges', 1) > 0;
   // Each surface is painted in turn, with the page given a chance to draw between them.
   const TEXTURES = ['stone', 'wood', 'moss', 'rock', 'ground', 'scree', 'bark', 'barkAsh', 'barkPine', 'barkFir', 'soil', 'litter', 'plaster', 'thatch', 'tile', 'redBrick', 'buffBrick'];
@@ -838,7 +838,7 @@ async function start(): Promise<void> {
   // (Smoothed over the frames unless asked not to, `?taa=0`, when each point is drawn four times instead: see `smoothOverFrames`.)
   const temporal = num('taa', 1) > 0;
   // (Wet ground mirrors what stands about it, with the smoothing alone: `?mirrors=0` leaves it out.)
-  const { atmosphere, pipeline } = airPipeline(renderer, scene, camera, { clouds: cloudSteps, occlusion: num('ao', quality.ao) > 0, temporal, mirrors: num('mirrors', 1) > 0, bloom: num('bloom', quality.bloom) > 0 });
+  const { atmosphere, pipeline } = airPipeline(renderer, scene, camera, { clouds: cloudSteps, occlusion: num('ao', quality.ao) > 0, temporal, mirrors: num('mirrors', 1) > 0, bloom: num('bloom', quality.bloom) > 0, cloudScale: num('cloudres', 0.5) });
   const skyMean = [0, 1, 2].map((c) => 0.55 * SKY.zenith[c] + 0.45 * SKY.horizon[c]);
   lightAir(atmosphere, renderer, envScene, daylight, { clouds: cloudSteps, cloud: desc.sun?.cloud ?? 0.4 });
   // Until the bake arrives, surfaces are lit by a stand-in for the sky of this hour.
@@ -1177,6 +1177,8 @@ async function start(): Promise<void> {
   // (How far a point is outside the place the player may walk, once that is known: see `__dbg.beyond` below.)
   let beyondPlay: ((x: number, z: number) => number) | null = null;
   const lastInside = player.position.clone();
+  // (What `__dbg.time` leaves out of the frames it times, the rest of the time nothing.)
+  let benchHide: ((o: { name: string; userData: Record<string, unknown> }) => boolean) | null = null;
   const frame = (now: number) => {
     // A window that had no size when the program started has one by now.
     if (canvas.width === 0 && window.innerWidth > 0) window.dispatchEvent(new Event('resize'));
@@ -1285,7 +1287,13 @@ async function start(): Promise<void> {
 
     siteUniforms.uBake.value += (bakeTarget - siteUniforms.uBake.value) * (1 - Math.exp(-dt * 4));
     atmosphere.update();
-    pipeline.render();
+    if (benchHide) {
+      // (Hidden here, after `cullCards` has said which cards are shown, and shown again at once.)
+      const hidden: { visible: boolean }[] = [];
+      scene.traverse((o) => { if (o.visible && benchHide!(o)) { o.visible = false; hidden.push(o); } });
+      pipeline.render();
+      for (const o of hidden) o.visible = true;
+    } else pipeline.render();
 
     // Eyes adjust: quickly to brightness, slowly to the dark.
     if (tick++ % 6 === 0 && !metering) {
@@ -1382,6 +1390,68 @@ async function start(): Promise<void> {
   (window as any).__dbg = { edgeUniforms, renderUniforms, lampUniforms, sound, groundAt, materials, renderer, pipeline, atmosphere, water, sunShadow, player, camera, scene, torches, sun, bvh, sunDir, desc, site, lantern, toggleLantern, game, get exposure() { return exposure; } };
   // For checking that geometry matches the plan: walks the player's body through every door and
   // arch, in both directions, and reports the ways that could not be crossed.
+  /**
+   * Draws frames back to back, each waited for on the graphics card, and says what they took in milliseconds (the middle, the mean
+   * and the worst), how much of that the program spent telling the card what to draw (`cpu`, the middle), and the draw calls and
+   * triangles of the last frame, every pass in it (the shadows, the water's mirror). `hide` leaves out of the frames what is named:
+   * the start of an object's name (`scenery:plaster`, `cards:leaf`, `cards:`, `scenery:`) or a scenery group, or a test of its own.
+   * The page's own frame counter is the time between the browser's frames, which the screen's rate caps, and says nothing of this.
+   */
+  (window as any).__dbg.time = async (o: { frames?: number; hide?: string | string[] | ((x: { name: string; userData: Record<string, unknown> }) => boolean) } = {}) => {
+    const n = o.frames ?? 30;
+    // (WebGPU's queue says when what was sent is done; under WebGL 2 reading a point back waits for the drawing.)
+    const device = (renderer.backend as unknown as { device?: GPUDevice }).device;
+    const done = device ? () => device.queue.onSubmittedWorkDone() : async () => { const gl = (renderer.backend as unknown as { gl: WebGL2RenderingContext }).gl; gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); };
+    // (What is drawn once a frame is drawn again only when the frame's count goes on: see `time` on the walk page.)
+    const nodeFrame = (renderer as unknown as { _nodes: { nodeFrame: { update(): void; frameId: number } } })._nodes.nodeFrame;
+    const pats = typeof o.hide === 'function' ? [] : [o.hide ?? []].flat();
+    benchHide = typeof o.hide === 'function' ? o.hide : pats.length ? (x) => pats.some((p) => x.name.startsWith(p) || x.userData.group === p) : null;
+    const took: number[] = [], cpu: number[] = [];
+    let calls = 0, triangles = 0;
+    held = true;
+    try {
+      await done();
+      // (A few first, so that what the hiding changed has been prepared before it is timed.)
+      for (let i = -3; i < n; i++) {
+        if (i === n - 1) renderer.info.reset();
+        const t = performance.now();
+        nodeFrame.update(); (renderer.info as { frame: number }).frame = nodeFrame.frameId;
+        frame(t);
+        const issued = performance.now();
+        // (Read at once: three's own loop clears them with each of the browser's frames, which may come while the card works.)
+        if (i === n - 1) { calls = renderer.info.render.drawCalls; triangles = renderer.info.render.triangles; }
+        await done();
+        if (i >= 0) { took.push(performance.now() - t); cpu.push(issued - t); }
+      }
+    } finally {
+      benchHide = null; held = false;
+    }
+    const mid = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
+    const r = (v: number) => Math.round(v * 100) / 100;
+    return { middle: r(mid(took)), mean: r(took.reduce((a, b) => a + b, 0) / n), worst: r(Math.max(...took)), cpu: r(mid(cpu)), calls, triangles, webgpu: !!device, size: [canvas.width, canvas.height] };
+  };
+  /**
+   * What each part of the scene costs: the frame timed whole, then again with each part left out in turn (each material of the
+   * built and the land, each kind of card, the water, the sea), largest saving first. A part's saving is what it costs to draw in
+   * every pass, its overdraw included; the savings do not add up to the whole, as what one part hid another may then show.
+   */
+  (window as any).__dbg.breakdown = async (o: { frames?: number; parts?: string[] } = {}) => {
+    const frames = o.frames ?? 20;
+    if (sea && !sea.mesh.name) sea.mesh.name = 'sea';
+    // (The house's own meshes are named by group and material, `group|material`; the land's, the town's and what grows are named
+    // by their kind.)
+    const names = new Set<string>();
+    scene.traverse((x) => { const m = /^(scenery:[^|]+|cards:[^|]+)/.exec(x.name); if (m) names.add(m[1]); else if (statics.includes(x as Mesh)) names.add(x.name); else if (x.name === 'water' || x.name === 'sea') names.add(x.name); });
+    const parts = o.parts ?? [...names].sort();
+    const whole = await (window as any).__dbg.time({ frames });
+    const rows: { part: string; saves: number; cpu: number; calls: number; triangles: number }[] = [];
+    for (const part of parts) {
+      const t = await (window as any).__dbg.time({ frames, hide: part });
+      rows.push({ part, saves: Math.round((whole.middle - t.middle) * 100) / 100, cpu: Math.round((whole.cpu - t.cpu) * 100) / 100, calls: whole.calls - t.calls, triangles: whole.triangles - t.triangles });
+    }
+    rows.sort((a, b) => b.saves - a.saves);
+    return { whole, rows };
+  };
   (window as any).__dbg.walkTest = () => {
     if (!site) return [];
     const failures: string[] = [];
