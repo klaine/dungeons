@@ -237,7 +237,17 @@ export class Kit {
     courseKey?: string;
     u0?: number; u1?: number;
   } = {}): void {
-    const openings = o.openings ?? [];
+    // (A door whose foot is at or below the face's foot opens the face's lower edge: its sides run on down past it. Taken as it was
+    // drawn, the points of the face's lowest row within the doorway were moved down out of it, under the face, rather than aside;
+    // where the face was cut finely that left nothing to see, but a castle's plain face, a metre and more between its points, kept
+    // triangles from them across the doorway at the height of a knee.)
+    const openings = (o.openings ?? []).map((op) => (!op.circle && op.y0 - (op.band ?? BAND) * 0.5 <= y0 + 1e-3 ? { ...op, y0: -Infinity } : op));
+    // The lines its lattice is cut on must include the edges each opening is cut to: its sides, the line its head springs from, its
+    // foot where that is within the face, and the top of its head.
+    const knots = openings.length ? {
+      u: openings.flatMap((op) => [op.c - op.w - (op.band ?? BAND) * 0.5, op.c + op.w + (op.band ?? BAND) * 0.5]),
+      v: openings.flatMap((op) => [op.ys, op.ys + (op.circle ? op.w : archRise(op.w, op.point)) + (op.band ?? BAND) * 0.5, ...(op.y0 > -Infinity ? [op.y0 - (op.band ?? BAND) * 0.5] : [])]),
+    } : undefined;
     // Distance beyond the line each opening's wall is cut back to: half way under its band.
     const target = 0;
     const sd = (u: number, y: number) => {
@@ -250,6 +260,7 @@ export class Kit {
       u0: o.u0 ?? 0, u1: o.u1 ?? f.length, v0: y0, v1: y1, style,
       courseKey: o.courseKey ?? 'wall',
       open: o.open,
+      knots,
       keep: (bu0, bv0, bu1, bv1) => {
         if (o.keep && !o.keep((bu0 + bu1) / 2, (bv0 + bv1) / 2)) return false;
         if (!openings.length) return true;

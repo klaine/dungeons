@@ -61,6 +61,11 @@ export interface PatchOptions {
   clampUV?: (uv: [number, number]) => void;
   /** True where the surface is cut away. Triangles touching such a point are left out. */
   hole?: (u: number, v: number) => boolean;
+  /**
+   * Lines the lattice must have, across u and across v: the edges a hole is cut to. A large plain block (a castle's) is cut on a
+   * lattice a metre and more apart, and without a line at the edge of a doorway its cells ran across it, a wall left in the door.
+   */
+  knots?: { u?: readonly number[]; v?: readonly number[] };
   /** Writes moss, wet and soot (channels 0 to 2) and returns a brightness multiplier. */
   field?: (p: Vector3, n: Vector3, out: Float32Array) => number;
   /** Patches that share a key, v0 and v1 get identical courses, so joints line up round corners. */
@@ -109,7 +114,10 @@ function splitRange(lo: number, hi: number, range: readonly [number, number], rn
  * inside, which collapses to nothing; and one whose corners were moved to opposite sides of the
  * hole, which would stretch across it.
  */
-function acrossHole(flag: ArrayLike<number | boolean>, before: Float32Array, after: Float32Array, a: number, b: number, c: number): boolean {
+function acrossHole(flag: ArrayLike<number | boolean>, before: Float32Array, after: Float32Array, a: number, b: number, c: number, hole?: (u: number, v: number) => boolean): boolean {
+  // (And one whose middle is in the hole, however its corners lie: a cell whose corners all stand on the edges of a slit, or on either
+  // side of a doorway, covers it.)
+  if (hole && hole((after[a * 2] + after[b * 2] + after[c * 2]) / 3, (after[a * 2 + 1] + after[b * 2 + 1] + after[c * 2 + 1]) / 3)) return true;
   if (!flag[a] && !flag[b] && !flag[c]) return false;
   if (flag[a] && flag[b] && flag[c]) return true;
   const stretched = (i: number, j: number) => {
@@ -121,7 +129,23 @@ function acrossHole(flag: ArrayLike<number | boolean>, before: Float32Array, aft
   return stretched(a, b) || stretched(b, c) || stretched(a, c);
 }
 
-function axisCoords(a: number, b: number, joint: number, bevel: number, maxSeg: number, openA: boolean, openB: boolean): number[] {
+/**
+ * Points from `a` to `b`, none more than `maxSeg` apart, with every one of `knots` that lies between them among them (but for one so
+ * near an end or another that it would make a sliver).
+ */
+function cutLines(a: number, b: number, maxSeg: number, knots?: readonly number[]): number[] {
+  const stops = [a];
+  for (const k of [...(knots ?? [])].sort((x, y) => x - y)) if (k > stops[stops.length - 1] + 0.02 && k < b - 0.02) stops.push(k);
+  stops.push(b);
+  const out = [a];
+  for (let s = 1; s < stops.length; s++) {
+    const lo = stops[s - 1], hi = stops[s], n = Math.max(1, Math.ceil((hi - lo) / maxSeg - 1e-6));
+    for (let k = 1; k <= n; k++) out.push(lo + ((hi - lo) * k) / n);
+  }
+  return out;
+}
+
+function axisCoords(a: number, b: number, joint: number, bevel: number, maxSeg: number, openA: boolean, openB: boolean, knots?: readonly number[]): number[] {
   const insetA = openA ? bevel : joint + bevel;
   const insetB = openB ? bevel : joint + bevel;
   const ia = a + insetA;
@@ -129,10 +153,12 @@ function axisCoords(a: number, b: number, joint: number, bevel: number, maxSeg: 
   if (ib - ia < 0.004) return [a, (a + b) / 2, b];
   const out = [a];
   if (!openA) out.push(a + joint);
-  out.push(ia);
-  const n = Math.max(1, Math.ceil((ib - ia) / maxSeg));
-  for (let k = 1; k < n; k++) out.push(ia + ((ib - ia) * k) / n);
-  out.push(ib);
+  if (!knots?.length) {
+    out.push(ia);
+    const n = Math.max(1, Math.ceil((ib - ia) / maxSeg));
+    for (let k = 1; k < n; k++) out.push(ia + ((ib - ia) * k) / n);
+    out.push(ib);
+  } else out.push(...cutLines(ia, ib, maxSeg, knots));
   if (!openB) out.push(b - joint);
   out.push(b);
   return out;
@@ -142,8 +168,7 @@ function axisCoords(a: number, b: number, joint: number, bevel: number, maxSeg: 
 function layFlat(mesh: MeshBuilder, surface: Surface, opts: PatchOptions): number {
   const { u0, u1, v0, v1, style: s, rng } = opts;
   if (u1 - u0 < 1e-4 || v1 - v0 < 1e-4) return 0;
-  const lines = (a: number, b: number) => { const n = Math.max(1, Math.ceil((b - a) / s.maxSeg - 1e-6)); return Array.from({ length: n + 1 }, (_, k) => a + ((b - a) * k) / n); };
-  const cu = lines(u0, u1), cv = lines(v0, v1), nu = cu.length, nv = cv.length, raise = opts.raise ?? 0;
+  const cu = cutLines(u0, u1, s.maxSeg, opts.knots?.u), cv = cutLines(v0, v1, s.maxSeg, opts.knots?.v), nu = cu.length, nv = cv.length, raise = opts.raise ?? 0;
   const lum = 1 + (rng.next() - 0.5) * s.tintVar * 0.6;
   const holed = opts.hole ? new Uint8Array(nu * nv) : null, before = new Float32Array(nu * nv * 2), after = new Float32Array(nu * nv * 2);
   const uv: [number, number] = [0, 0], base = mesh.vertexCount;
@@ -174,8 +199,8 @@ function layFlat(mesh: MeshBuilder, surface: Surface, opts: PatchOptions): numbe
     for (let i = 0; i < nu - 1; i++) {
       if (opts.keep && !opts.keep(cu[i], cv[j], cu[i + 1], cv[j + 1])) continue;
       const a = base + j * nu + i, b = a + 1, c = a + nu, d = c + 1;
-      const skip1 = holed !== null && acrossHole(holed, before, after, a - base, b - base, c - base);
-      const skip2 = holed !== null && acrossHole(holed, before, after, b - base, d - base, c - base);
+      const skip1 = holed !== null && acrossHole(holed, before, after, a - base, b - base, c - base, opts.hole);
+      const skip2 = holed !== null && acrossHole(holed, before, after, b - base, d - base, c - base, opts.hole);
       if (flip) { if (!skip1) mesh.addTriangle(a, c, b); if (!skip2) mesh.addTriangle(b, c, d); }
       else { if (!skip1) mesh.addTriangle(a, b, c); if (!skip2) mesh.addTriangle(b, d, c); }
     }
@@ -220,8 +245,8 @@ export function layMasonry(mesh: MeshBuilder, surface: Surface, opts: PatchOptio
       const oU1 = !!open.u1 && u1 - bu1 < eps;
       const oV0 = !!open.v0 && bv0 - v0 < eps;
       const oV1 = !!open.v1 && v1 - bv1 < eps;
-      const cu = axisCoords(bu0, bu1, s.joint, s.bevel, s.maxSeg, oU0, oU1);
-      const cv = axisCoords(bv0, bv1, s.joint, s.bevel, s.maxSeg, oV0, oV1);
+      const cu = axisCoords(bu0, bu1, s.joint, s.bevel, s.maxSeg, oU0, oU1, opts.knots?.u);
+      const cv = axisCoords(bv0, bv1, s.joint, s.bevel, s.maxSeg, oV0, oV1, opts.knots?.v);
       const nu = cu.length;
       const nv = cv.length;
       const br = s.tint[0] * lum * (1 + hue);
@@ -296,27 +321,33 @@ export function layMasonry(mesh: MeshBuilder, surface: Surface, opts: PatchOptio
         surface((bu0 + bu1) / 2, bv0, A, N);
         surface((bu0 + bu1) / 2, bv1, B, C);
         let sv = Math.min(8, Math.max(1, Math.ceil(Math.acos(Math.min(1, N.dot(C))) / 0.07)));
-        let su2 = suCurve;
-        // Near a hole the sheet needs enough vertices to stop short of it.
+        // Near a hole the sheet needs enough vertices to stop short of it. (Whether it is near one is asked of the block's own
+        // lattice, its points and the middles of its cells, which is as fine as the block is cut and has the hole's edges in it: asked
+        // at five points by five, a castle's plain block nine metres long had a doorway between them, and its sheet ran across it.)
         let nearHole = false;
         if (opts.hole) {
           for (let j = 0; j <= 4 && !nearHole; j++) for (let i = 0; i <= 4; i++) {
             if (opts.hole(bu0 + ((bu1 - bu0) * i) / 4, bv0 + ((bv1 - bv0) * j) / 4)) { nearHole = true; break; }
           }
-          if (nearHole) {
-            su2 = Math.max(su2, Math.ceil((bu1 - bu0) / 0.1));
-            sv = Math.max(sv, Math.ceil((bv1 - bv0) / 0.1));
+          for (let j = 0; j < nv && !nearHole; j++) for (let i = 0; i < nu; i++) {
+            if (holed![j * nu + i] || (i + 1 < nu && j + 1 < nv && opts.hole((cu[i] + cu[i + 1]) / 2, (cv[j] + cv[j + 1]) / 2))) { nearHole = true; break; }
           }
         }
-        const su = su2;
+        // (Near one, cut a tenth of a metre fine, or a quarter of the block's own lattice where that is coarser, with the hole's edges
+        // among its lines; elsewhere as finely as its curve asks.)
+        const even = (a: number, b: number, n: number) => Array.from({ length: n + 1 }, (_, k) => a + ((b - a) * k) / n);
+        const bus = nearHole ? cutLines(bu0 - grow, bu1 + grow, Math.max(0.1, s.maxSeg / 4), opts.knots?.u) : even(bu0 - grow, bu1 + grow, suCurve);
+        const bvs = nearHole ? cutLines(bv0 - grow, bv1 + grow, Math.max(0.1, s.maxSeg / 4), opts.knots?.v) : even(bv0 - grow, bv1 + grow, sv);
+        const su = bus.length - 1;
+        sv = bvs.length - 1;
         const holeFlags: boolean[] = [];
         const backBefore = new Float32Array((su + 1) * (sv + 1) * 2);
         const backAfter = new Float32Array((su + 1) * (sv + 1) * 2);
         const b0 = mesh.vertexCount;
         for (let j = 0; j <= sv; j++) {
           for (let i = 0; i <= su; i++) {
-            uv[0] = bu0 - grow + ((bu1 - bu0 + 2 * grow) * i) / su;
-            uv[1] = bv0 - grow + ((bv1 - bv0 + 2 * grow) * j) / sv;
+            uv[0] = bus[i];
+            uv[1] = bvs[j];
             holeFlags.push(nearHole && opts.hole!(uv[0], uv[1]));
             backBefore[(j * (su + 1) + i) * 2] = uv[0]; backBefore[(j * (su + 1) + i) * 2 + 1] = uv[1];
             if (opts.clampUV) opts.clampUV(uv);
@@ -337,8 +368,8 @@ export function layMasonry(mesh: MeshBuilder, surface: Surface, opts: PatchOptio
         for (let j = 0; j < sv; j++) {
           for (let i = 0; i < su; i++) {
             const a = b0 + j * (su + 1) + i, b = a + 1, c = a + su + 1, d = c + 1;
-            const skip1 = acrossHole(holeFlags, backBefore, backAfter, a - b0, b - b0, c - b0);
-            const skip2 = acrossHole(holeFlags, backBefore, backAfter, b - b0, d - b0, c - b0);
+            const skip1 = acrossHole(holeFlags, backBefore, backAfter, a - b0, b - b0, c - b0, nearHole ? opts.hole : undefined);
+            const skip2 = acrossHole(holeFlags, backBefore, backAfter, b - b0, d - b0, c - b0, nearHole ? opts.hole : undefined);
             if (backFlip) { if (!skip1) mesh.addTriangle(a, c, b); if (!skip2) mesh.addTriangle(b, c, d); }
             else { if (!skip1) mesh.addTriangle(a, b, c); if (!skip2) mesh.addTriangle(b, d, c); }
           }
@@ -392,8 +423,8 @@ export function layMasonry(mesh: MeshBuilder, surface: Surface, opts: PatchOptio
           const b = a + 1;
           const c = a + nu;
           const d = c + 1;
-          const skip1 = holed !== null && acrossHole(holed, uvBefore, uvAfter, a - base, b - base, c - base);
-          const skip2 = holed !== null && acrossHole(holed, uvBefore, uvAfter, b - base, d - base, c - base);
+          const skip1 = holed !== null && acrossHole(holed, uvBefore, uvAfter, a - base, b - base, c - base, opts.hole);
+          const skip2 = holed !== null && acrossHole(holed, uvBefore, uvAfter, b - base, d - base, c - base, opts.hole);
           if (flip) {
             if (!skip1) mesh.addTriangle(a, c, b);
             if (!skip2) mesh.addTriangle(b, c, d);
