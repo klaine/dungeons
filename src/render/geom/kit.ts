@@ -153,8 +153,8 @@ export class Kit {
   /** Geometry built from now on goes into this group; each group and material pair becomes one mesh. */
   group = 'all';
 
-  mesh(material: string): MeshBuilder {
-    const key = `${this.group}|${material}`;
+  mesh(material: string, group = this.group): MeshBuilder {
+    const key = `${group}|${material}`;
     let m = this.meshes.get(key);
     if (!m) {
       m = new MeshBuilder();

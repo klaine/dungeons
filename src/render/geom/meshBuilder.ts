@@ -49,6 +49,12 @@ export class MeshBuilder {
    * from another, as a burnt house's is, writes into the same one.)
    */
   private readonly edges = { data: new Uint8Array(0) };
+  /**
+   * How slight the solid each point belongs to is, where its builder said (`markDetail`): the lesser of its two smaller measures in
+   * centimetres, 1 to 254, and 0 where nothing was said. A glazing bar is four or five, a window's frame seven, a wall's post twenty.
+   * What is slight enough is laid apart and left out of the picture from a distance (`placeHouse`, `FINE` in `housePlacing.ts`).
+   */
+  private detail = new Uint8Array(0);
   vertexCount = 0;
 
   addVertex(
@@ -157,10 +163,17 @@ export class MeshBuilder {
     }
   }
 
-  append(src: MeshBuilder, place: (v: { p: number[]; n: number[]; colour: number[]; field: number[]; open: number }) => void): void {
+  /**
+   * Copies another builder's points and triangles in, each point given to `place` first to be moved or changed, with its index in
+   * `src`. `pick`, if given, says which of `src`'s points to take: a triangle is taken where all three of its points are.
+   */
+  append(src: MeshBuilder, place: (v: { p: number[]; n: number[]; colour: number[]; field: number[]; open: number }, i: number) => void, pick?: (i: number) => boolean): void {
     const base = this.vertexCount;
     const v = { p: [0, 0, 0], n: [0, 0, 0], colour: [0, 0, 0], field: [0, 0, 0, 0], open: 1 };
+    // (Where only some are taken, where each one taken now is.)
+    const to = pick ? new Int32Array(src.vertexCount).fill(-1) : null;
     for (let i = 0; i < src.vertexCount; i++) {
+      if (pick && !pick(i)) continue;
       for (let k = 0; k < 3; k++) {
         v.p[k] = src.pos.data[i * 3 + k];
         v.n[k] = src.nrm.data[i * 3 + k];
@@ -168,17 +181,43 @@ export class MeshBuilder {
       }
       for (let k = 0; k < 4; k++) v.field[k] = src.fld.data[i * 4 + k];
       v.open = src.openAt(i);
-      place(v);
+      place(v, i);
       const id = this.addVertex(v.p[0], v.p[1], v.p[2], v.n[0], v.n[1], v.n[2], src.uv.data[i * 2], src.uv.data[i * 2 + 1], v.colour[0], v.colour[1], v.colour[2], v.field[0], v.field[1], v.field[2], v.field[3]);
       this.setOpen(id, v.open);
+      if (to) to[i] = id;
+      const d = src.detailAt(i);
+      if (d) this.markDetail(id, d / 100);
     }
+    const at = (i: number) => (to ? to[i] : base + i);
     // (Where the faces copied said where their corners were, so do the copies.)
     const se = src.edges.data;
     if (se.length) {
       const top = Math.min(src.vertexCount, se.length >> 2);
-      for (let i = 0; i < top; i++) if (se[i * 4 + 2]) this.markCopied(base + i, se[i * 4], se[i * 4 + 1], se[i * 4 + 2]);
+      for (let i = 0; i < top; i++) if (se[i * 4 + 2] && at(i) >= 0) this.markCopied(at(i), se[i * 4], se[i * 4 + 1], se[i * 4 + 2]);
     }
-    for (let t = 0; t < src.idx.length; t += 3) this.addTriangle(src.idx[t] + base, src.idx[t + 1] + base, src.idx[t + 2] + base);
+    for (let t = 0; t < src.idx.length; t += 3) {
+      const a = at(src.idx[t]), b = at(src.idx[t + 1]), c = at(src.idx[t + 2]);
+      if (a >= 0 && b >= 0 && c >= 0) this.addTriangle(a, b, c);
+    }
+  }
+
+  /** Says that the points from `from` up to the last added belong to a solid whose second least measure is `measure` metres. */
+  markDetail(from: number, measure: number): void {
+    const to = this.vertexCount;
+    if (to <= from) return;
+    if (this.detail.length < to) {
+      let cap = Math.max(1024, this.detail.length);
+      while (cap < to) cap *= 2;
+      const next = new Uint8Array(cap);
+      next.set(this.detail);
+      this.detail = next;
+    }
+    this.detail.fill(Math.min(254, Math.max(1, Math.round(measure * 100))), from, to);
+  }
+
+  /** How slight the solid point `i` belongs to is, in centimetres (`markDetail`); 0 where nothing was said. */
+  detailAt(i: number): number {
+    return i < this.detail.length ? this.detail[i] : 0;
   }
 
   /**

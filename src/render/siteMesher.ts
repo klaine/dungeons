@@ -3769,7 +3769,7 @@ export function* meshSiteSteps(site: Site): Generator<MeshStage, SceneDescriptio
           for (const r of b.rects) box('stone', r.u0 - 0.05, r.u1 + 0.05, low - b.base - 0.6, 0.02, r.v0 - 0.05, r.v1 + 0.05, tone);
         }
       }
-      placeHouse(b, b.base, local, (material) => wild.mesh(material), { facing: b.turn ?? (b.faces === 'w' ? Math.PI : 0), foot: ground, ...(turned ? { turn: { angle: b.turn! - Math.PI, x: b.x, z: b.z } } : {}) });
+      placeHouse(b, b.base, local, (material) => wild.mesh(material), { facing: b.turn ?? (b.faces === 'w' ? Math.PI : 0), foot: ground, fine: (material) => wild.mesh(material, 'fine'), ...(turned ? { turn: { angle: b.turn! - Math.PI, x: b.x, z: b.z } } : {}) });
       wild.group = 'wild';
       // A mill's waterwheel: two rims of short timbers, spokes from the hub to each, paddles between the rims, and the axle into the wall.
       if (b.wheel) {

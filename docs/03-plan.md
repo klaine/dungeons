@@ -1277,6 +1277,14 @@ The machine this is developed on now has a graphics card, and tablets were repor
 
 89. **The walk page's whole trees lost their leaves to WebGPU's limit.** Noticed while looking at the walk page: shortly after it loads, WebGPU refused one pipeline ("Vertex buffer count (9) exceeds the maximum number of vertex buffers (8)"), and what it was to draw was silently left out. Found by watching the pipelines made: it was the painted sprays of the world's whole trees about the walker (`cards:leaf`, drawn in levels and thinned with distance), which carried position, normal, uv, the card's matrix and colour, `aAt`, `aCentre`, `aTree` (which tree, for the level) and `aRank` (its rank, for the thinning): nine runs. The game's own trees are thinned but not drawn in levels, so they had eight and drew. *Done:* where cards thin, a card's rank is now the fourth number of its centre (`aCentre` four wide, `cardsOf` in `vegetation.ts`), and `aRank` is gone; the building lab, which moves cards' centres, moves the first three of however many there are. *Checked:* typecheck and build; the walk page on `w2` loads with no error in the console, every pipeline it makes has eight runs or fewer, and the whole trees by the walker stand in leaf; the game page has no such error either.
 
+90. **What is slight in the buildings left out from a distance.** Asked, after the clouds, to go on to the levels of detail. The builders
+    mark how slight each solid is (`markDetail`), `placeHouse` lays what is 7.5 centimetres or less in its second least measure (glazing
+    bars, windows' frames, mouldings, balusters) in a group `fine`, and the game leaves a tile of it out while all of it is further than
+    60 metres off (`?fine=`). A million triangles of a medium city; those drawn from the harbour fell from 5.96 million to 5.00, over the
+    whole city from 6.59 to 5.60, in a street not at all. Not timed: the pane was hidden. The insides of the houses are the next and
+    larger share, 1.87 million triangles, and wait on how the glass should hide them from a distance. *Checked:* `npm run typecheck`,
+    `npm run build`, `tools/buildingLab.ts 300`, `tools/town.ts 2`, `tools/land.ts 2`; pictures over the roofs with and without it.
+
 ## Risks
 
 | Risk | Mitigation |

@@ -25,7 +25,7 @@ import { MeshBuilder } from './geom/meshBuilder';
  */
 export function placeHouse(
   bd: Building, y: number, local: Map<string, MeshBuilder>, into: (material: string) => MeshBuilder,
-  o: { facing: number; foot: (x: number, z: number) => number; turn?: { angle: number; x: number; z: number }; neighbour?: (x: number, z: number) => boolean },
+  o: { facing: number; foot: (x: number, z: number) => number; turn?: { angle: number; x: number; z: number }; neighbour?: (x: number, z: number) => boolean; fine?: (material: string) => MeshBuilder },
 ): void {
   const c = Math.cos(o.turn?.angle ?? 0), s = Math.sin(o.turn?.angle ?? 0), ox = o.turn?.x ?? 0, oz = o.turn?.z ?? 0;
   const fp = footprintOf(bd), fax = Math.cos(o.facing), faz = Math.sin(o.facing);
@@ -63,13 +63,11 @@ export function placeHouse(
       const wx = ox + mx * c - mz * s, wz = oz + mx * s + mz * c;
       if (my < y + 120 && inDepth(wx, wz) < 0.35) woodOut[a] = woodOut[b] = woodOut[cc] = 1;
     });
-    let k = 0;
-    into(m).append(src, (v) => {
-      const i = k;
+    const place = (v: { p: number[]; n: number[]; colour: number[]; field: number[]; open: number }, i: number) => {
       const x = v.p[0], z = v.p[2], nx = v.n[0], nz = v.n[2];
       v.p[0] = ox + x * c - z * s; v.p[2] = oz + x * s + z * c;
       v.n[0] = nx * c - nz * s; v.n[2] = nx * s + nz * c;
-      if (indoors[k++] && outOf(v.p[0], v.p[2]) < 0.05) v.open = -1;
+      if (indoors[i] && outOf(v.p[0], v.p[2]) < 0.05) v.open = -1;
       if (woodOut[i]) { v.field[3] = (paintedWood(v.colour) ? -1 : 1) * (1000 + o.foot(v.p[0], v.p[2])); return; }
       // Only a wall that looks out of the house: and if it looks into the next house, it is indoors, and has no damp.
       if (Math.abs(v.n[1]) > 0.5 || outOf(v.p[0] + v.n[0] * 0.4, v.p[2] + v.n[2] * 0.4) < 0.2) return;
@@ -77,9 +75,19 @@ export function placeHouse(
       // (A church's tower is weathered to its top as its walls are.)
       if (!weathers || v.p[1] > y + 120) return;
       v.field[3] = 1000 + o.foot(v.p[0] + v.n[0] * 0.3, v.p[2] + v.n[2] * 0.3);
-    });
+    };
+    // What is slight (a glazing bar, a window's frame, a baluster) is laid apart where the caller has somewhere for it, to be left out
+    // of the picture from a distance at which it is less than a point of it (`fine` in the game's scenery).
+    const fine = o.fine;
+    if (!fine) { into(m).append(src, place); continue; }
+    const slight = (i: number) => { const d = src.detailAt(i); return d > 0 && d <= FINE; };
+    into(m).append(src, place, (i) => !slight(i));
+    fine(m).append(src, place, slight);
   }
 }
+
+/** The second least measure, in centimetres, at or below which a solid is slight (`placeHouse`): a window's frame, and not a shutter. */
+export const FINE = 7.5;
 
 /**
  * Whether timber of this colour is painted, and not bare or stained: bare timber is of the oak's brown, a red brown with little

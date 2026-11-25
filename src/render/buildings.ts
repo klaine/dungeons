@@ -51,6 +51,12 @@ export function buildingTools(b: Building, base: number, mesh: (material: string
   const at = (u: number, y: number, v: number) => new Vector3(b.x - (turn * b.d) / 2 + turn * v, base + y, b.z + turn * u);
   let count = 0;
   const A = new Vector3(), B = new Vector3(), N = new Vector3(), U = new Vector3(), V = new Vector3();
+  // (How slight a solid is, the second least of its three measures, said of all it laid: a glazing bar or a window's frame is slight
+  // however long it is, a shutter or a board along the eaves is not, however thin. See `markDetail`.)
+  const slight = (m: MeshBuilder, from: number, a: number, b: number, c: number) => {
+    const second = Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
+    if (second < 1) m.markDetail(from, second);
+  };
   /** One flat face of a solid, through the given corners, facing `out`. `grain` lays the texture along its longer way, as timber wants. */
   const poly = (material: string, pts: Vector3[], colour: Colour, out: Vector3, grain = false, scale = 0.5) => {
     if (dress?.active) { const r = dress.map(material, colour); if (r) [material, colour] = r; }
@@ -79,8 +85,9 @@ export function buildingTools(b: Building, base: number, mesh: (material: string
     // (Turned before it is shaded, so that the hook knows the colour it was given; `poly` is then given another, and leaves it alone.)
     if (dress?.active) { const r = dress.map(material, colour); if (r) [material, colour] = r; }
     const col = shade(colour, 0.94 + 0.12 * (((count++ * 7919) % 13) / 13)), scale = grain ? 0.9 : 0.5;
+    const laid = mesh(material), from = laid.vertexCount;
     if (bevel > 0 && chamfering.on) {
-      const m = mesh(material);
+      const m = laid;
       for (const piece of chamfered([[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]], bevel)) {
         N.set(...piece.out);
         if (Math.abs(N.y) > 0.95) { U.set(1, 0, 0); V.set(0, 0, 1); } else { U.set(N.z, 0, -N.x).normalize(); V.crossVectors(N, U); if (V.y < 0) V.negate(); }
@@ -93,6 +100,7 @@ export function buildingTools(b: Building, base: number, mesh: (material: string
         const ids = piece.pts.map((q, k) => m.addVertex(q[0], q[1], q[2], piece.normals[k][0], piece.normals[k][1], piece.normals[k][2], (q[0] * U.x + q[1] * U.y + q[2] * U.z) * scale, (q[0] * V.x + q[1] * V.y + q[2] * V.z) * scale, col[0], col[1], col[2]));
         for (let k = 1; k < ids.length - 1; k++) m.addTriangle(ids[0], ids[k], ids[k + 1]);
       }
+      slight(laid, from, x1 - x0, y1 - y0, z1 - z0);
       return;
     }
     const p = (x: number, y: number, z: number) => new Vector3(x, y, z);
@@ -102,6 +110,7 @@ export function buildingTools(b: Building, base: number, mesh: (material: string
     poly(material, [p(x0, y0, z0), p(x1, y0, z0), p(x1, y0, z1), p(x0, y0, z1)], col, p(0, -1, 0), grain, scale);
     poly(material, [p(x0, y0, z1), p(x1, y0, z1), p(x1, y1, z1), p(x0, y1, z1)], col, p(0, 0, 1), grain, scale);
     poly(material, [p(x0, y0, z0), p(x1, y0, z0), p(x1, y1, z0), p(x0, y1, z0)], col, p(0, 0, -1), grain, scale);
+    slight(laid, from, x1 - x0, y1 - y0, z1 - z0);
   };
   /** A block given in the building's own measures. */
   const box = (material: string, u0: number, u1: number, y0: number, y1: number, v0: number, v1: number, colour: Colour, grain = false, bevel = 0) => block(material, at(u0, y0, v0), at(u1, y1, v1), colour, grain, bevel);
@@ -112,10 +121,12 @@ export function buildingTools(b: Building, base: number, mesh: (material: string
   const cuboid = (material: string, c: Vector3[], colour: Colour, grain = false) => {
     if (dress?.active) { const r = dress.map(material, colour); if (r) [material, colour] = r; }
     const col = shade(colour, 0.94 + 0.12 * (((count++ * 7919) % 13) / 13)), mid = c.reduce((sum, p) => sum.add(p), new Vector3()).multiplyScalar(1 / 8);
+    const laid = mesh(material), from = laid.vertexCount;
     for (const q of [[0, 1, 2, 3], [4, 5, 6, 7], [0, 1, 5, 4], [1, 2, 6, 5], [2, 3, 7, 6], [3, 0, 4, 7]]) {
       const pts = q.map((i) => c[i]), out = pts.reduce((sum, p) => sum.add(p), new Vector3()).multiplyScalar(0.25).sub(mid);
       poly(material, pts, col, out, grain, grain ? 0.9 : 0.5);
     }
+    slight(laid, from, c[0].distanceTo(c[1]), c[1].distanceTo(c[2]), c[0].distanceTo(c[4]));
   };
   /** A block set in a wall: square to the world where the wall is, and turned with it where it is not. */
   const on = (f: Face, material: string, s0: number, s1: number, y0: number, y1: number, t0: number, t1: number, colour: Colour, grain = false, bevel = 0) => {
@@ -126,7 +137,9 @@ export function buildingTools(b: Building, base: number, mesh: (material: string
   /** A squared length of timber from one point to another. */
   const stick = (from: Vector3, to: Vector3, thick: number, broad: number, colour: Colour, material = 'wood') => {
     if (dress?.active) { const r = dress.map(material, colour); if (r) [material, colour] = r; }
-    return layBeam(mesh(material), from, to, thick, broad, shade(colour, 0.92 + 0.16 * (((count++ * 104729) % 11) / 11)), count * 0.173);
+    const laid = mesh(material), first = laid.vertexCount;
+    layBeam(laid, from, to, thick, broad, shade(colour, 0.92 + 0.16 * (((count++ * 104729) % 11) / 11)), count * 0.173);
+    slight(laid, first, thick, broad, from.distanceTo(to));
   };
   /** The four walls of a storey whose front stands at `front` (less than nothing if it stands out over the street). */
   const walls = (front: number, w = b.w, d = b.d): Face[] => [

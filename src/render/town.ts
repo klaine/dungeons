@@ -1378,7 +1378,7 @@ export function buildTown(b: IslandBuild): IslandResult & { smokes: { x: number;
     // (Built facing west, as the builder makes them; turned so that its front faces its bearing: by that bearing less a half turn.)
     const turn = (bd.turn ?? Math.PI) - Math.PI, c = Math.cos(turn), s = Math.sin(turn);
     // Laid where it stands, its rooms marked as indoors and the feet of its walls damp (see `placeHouse`).
-    placeHouse(bd, y, local, mesh, { facing: bd.turn ?? Math.PI, foot: footOf, turn: { angle: turn, x: bd.x, z: bd.z }, neighbour: (x, z) => { const h = houseNear(x, z); return h >= 0 && h !== n; } });
+    placeHouse(bd, y, local, mesh, { facing: bd.turn ?? Math.PI, foot: footOf, turn: { angle: turn, x: bd.x, z: bd.z }, neighbour: (x, z) => { const h = houseNear(x, z); return h >= 0 && h !== n; }, fine: (m) => wild.mesh(m, 'fine') });
     chimneys[n] = tops.map((p) => ({ x: bd.x + p.x * c - p.z * s, y: p.y, z: bd.z + p.x * s + p.z * c }));
     // The footing: down from its floor a couple of metres, under its main block and its wings.
     for (const r of footprintOf(bd)) {

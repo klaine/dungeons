@@ -1,6 +1,6 @@
 import { cityAsked } from '../core/town';
 import {
-  ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, BoxGeometry, BufferAttribute, InterleavedBufferAttribute, BufferGeometry, Color, FrontSide, InstancedMesh, PointLight, DirectionalLight, DoubleSide, Mesh, MeshBasicMaterial,
+  Box3, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, BoxGeometry, BufferAttribute, InterleavedBufferAttribute, BufferGeometry, Color, FrontSide, InstancedMesh, PointLight, DirectionalLight, DoubleSide, Mesh, MeshBasicMaterial,
   SphereGeometry,
   Material, MeshStandardMaterial, PCFShadowMap, PerspectiveCamera, PlaneGeometry, Ray, Scene, SRGBColorSpace,
   Vector2, Vector3, Matrix4, Quaternion,
@@ -517,6 +517,12 @@ async function start(): Promise<void> {
     return [strength, strength * (0.55 - 0.12 * fire), strength * (0.24 - 0.1 * fire)];
   };
   const solidScenery: Mesh[] = [];
+  // What is slight in the buildings, laid apart (`placeHouse`): glazing bars, windows' frames, balusters. Each tile of it is left out of
+  // the picture while all of it is further from the eye than `fineFar` metres, where such a member is less than a point of the picture
+  // across; `?fine=0` draws it at every distance. (The town's timber was two million triangles of a medium city's six from its
+  // harbour, drawn as fully on a house three hundred metres off as on the one beside the eye: see `docs/04-look.md`.)
+  const fineTiles: { mesh: Mesh; box: Box3 }[] = [];
+  const fineFar = num('fine', 60);
   // How large the tiles are that what lies beyond the site is cut into, in metres; `?tiles=0` leaves each material one mesh, as it was.
   const tiling = num('tiles', 64);
   for (const [key, builder] of desc.scenery?.meshes ?? []) {
@@ -574,6 +580,7 @@ async function start(): Promise<void> {
       mesh.matrixAutoUpdate = false;
       scene.add(mesh);
       scenic.push(mesh);
+      if (group === 'fine') { piece.computeBoundingBox(); fineTiles.push({ mesh, box: piece.boundingBox! }); }
       // Twigs, roots and low boughs are drawn but stop nobody.
       if (!key.startsWith('soft|') && !key.startsWith('tor|')) solidScenery.push(mesh);
     }
@@ -1257,6 +1264,7 @@ async function start(): Promise<void> {
       sound.update(dt, time, open ? 1 : 0, moved < 1 ? moved : 0, player.grounded, player.running, surface, hearing);
     }
     cullCards(cardMeshes, camera.position);
+    if (fineFar > 0) for (const t of fineTiles) t.mesh.visible = t.box.distanceToPoint(camera.position) < fineFar;
     water.update(time, camera, renderer.getDrawingBufferSize(drawn2).y);
     sea?.update(time);
     for (const f of floats) {
