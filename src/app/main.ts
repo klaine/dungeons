@@ -14,7 +14,7 @@ import { airPipeline, Daylight, driftClouds, lightAir, QUALITY, qualityChosen, s
 import { edgeAt, insideOf, joinLine } from '../core/valley';
 import { buildingPlans } from '../maps/buildingPlan';
 import { BUILT_SURFACES, builtSurfaceSize, makeBuiltMaterials, makeWindowFor, type BuiltSurface } from '../render/builtMaterials';
-import { edgeUniforms, farUniforms, groundUniforms, nearFarUniforms, makeFarMaterial, makeGroundMaterial, makePaneMaterial, makePropMaterial, makeRockMaterial, makeSiteMaterial, makeStainedMaterial, makeWindowMaterial, windowUniforms, glassUniforms, rockUniforms, paveUniforms, renderUniforms, GAME_WEAR, lampUniforms, setLamps, setPaving, siteUniforms, snowUniforms, weatherUniforms } from '../render/siteMaterial';
+import { edgeUniforms, farUniforms, groundUniforms, nearFarUniforms, makeFarMaterial, makeGroundMaterial, makePaneMaterial, makePropMaterial, makeRockMaterial, makeSiteMaterial, makeStainedMaterial, makeWindowMaterial, paneUniforms, windowUniforms, glassUniforms, rockUniforms, paveUniforms, renderUniforms, GAME_WEAR, lampUniforms, setLamps, setPaving, siteUniforms, snowUniforms, weatherUniforms } from '../render/siteMaterial';
 import { ROCK } from '../render/geom/rockForms';
 import { doneGenerating, generateTextureSet } from '../render/textures';
 import { exportInk, exportJson, exportModel, exportPlan, inkCanvas, modelGlb, planCanvas, siteJson } from '../export/exporter';
@@ -521,8 +521,13 @@ async function start(): Promise<void> {
   // the picture while all of it is further from the eye than `fineFar` metres, where such a member is less than a point of the picture
   // across; `?fine=0` draws it at every distance. (The town's timber was two million triangles of a medium city's six from its
   // harbour, drawn as fully on a house three hundred metres off as on the one beside the eye: see `docs/04-look.md`.)
-  const fineTiles: { mesh: Mesh; box: Box3 }[] = [];
-  const fineFar = num('fine', 60);
+  // And what is indoors (`placeHouse`), seen only through the windows: left out while all of a tile of it is further than `indoorFar`,
+  // the glass having hidden it from some metres nearer (`paneUniforms`). It was a third of what is built and the land in a medium city,
+  // nearly two million triangles. `?indoor=0` draws it at every distance, and the glass is seen through at every distance.
+  const farTiles: { mesh: Mesh; box: Box3; far: number }[] = [];
+  const fineFar = num('fine', 60), indoorFar = num('indoor', 50);
+  if (indoorFar > 0) { paneUniforms.uSolidFar.value = Math.max(1, indoorFar - 5); paneUniforms.uSolidNear.value = Math.max(0, indoorFar - 20); }
+  else { paneUniforms.uSolidNear.value = 1e6; paneUniforms.uSolidFar.value = 2e6; }
   // How large the tiles are that what lies beyond the site is cut into, in metres; `?tiles=0` leaves each material one mesh, as it was.
   const tiling = num('tiles', 64);
   for (const [key, builder] of desc.scenery?.meshes ?? []) {
@@ -580,7 +585,8 @@ async function start(): Promise<void> {
       mesh.matrixAutoUpdate = false;
       scene.add(mesh);
       scenic.push(mesh);
-      if (group === 'fine') { piece.computeBoundingBox(); fineTiles.push({ mesh, box: piece.boundingBox! }); }
+      const far = group === 'fine' ? fineFar : group === 'indoor' ? indoorFar : 0;
+      if (far > 0) { piece.computeBoundingBox(); farTiles.push({ mesh, box: piece.boundingBox!, far }); }
       // Twigs, roots and low boughs are drawn but stop nobody.
       if (!key.startsWith('soft|') && !key.startsWith('tor|')) solidScenery.push(mesh);
     }
@@ -1264,7 +1270,7 @@ async function start(): Promise<void> {
       sound.update(dt, time, open ? 1 : 0, moved < 1 ? moved : 0, player.grounded, player.running, surface, hearing);
     }
     cullCards(cardMeshes, camera.position);
-    if (fineFar > 0) for (const t of fineTiles) t.mesh.visible = t.box.distanceToPoint(camera.position) < fineFar;
+    for (const t of farTiles) t.mesh.visible = t.box.distanceToPoint(camera.position) < t.far;
     water.update(time, camera, renderer.getDrawingBufferSize(drawn2).y);
     sea?.update(time);
     for (const f of floats) {

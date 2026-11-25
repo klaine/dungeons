@@ -1325,13 +1325,24 @@ export function makeWindowMaterial(): MeshStandardNodeMaterial {
  */
 export function makePaneMaterial(lit = false): MeshStandardNodeMaterial {
   const m = new MeshStandardNodeMaterial({ roughness: 0.05, metalness: 0, color: new Color(0.55, 0.62, 0.64), vertexColors: lit, transparent: true, opacity: lit ? 0.32 : 0.16, depthWrite: false });
+  // From a distance the pane is no longer seen through: it is a dark glass mirroring the sky, as a window is from across a street,
+  // the dim room behind it in its colour; lit, the room's light. So the rooms behind it can be left out of the picture from there
+  // (the game's `indoor` scenery, from `paneUniforms.uSolidFar` and some metres more).
+  const far: N = smoothstep(paneUniforms.uSolidNear as N, paneUniforms.uSolidFar as N, length(positionView)).toVar();
+  m.opacityNode = mix(float(lit ? 0.32 : 0.16), float(1), far);
   if (lit) {
     const c: N = vertexColor();
-    m.colorNode = c.mul(0.05).add(0.25);
-    m.emissiveNode = c.mul(windowUniforms.uLit as N).mul(0.6);
-  }
+    m.colorNode = mix(c.mul(0.05).add(0.25), c.mul(0.05), far);
+    m.emissiveNode = c.mul(windowUniforms.uLit as N).mul(mix(0.6, 0.9, far));
+  } else m.colorNode = mix(vec3(0.55, 0.62, 0.64), vec3(0.06, 0.06, 0.06), far);
   return m;
 }
+
+/**
+ * From how far off clear glass begins to hide what is behind it, and from how far it hides it all (`makePaneMaterial`), in metres.
+ * (Set beyond sight, `?indoor=0`, it is seen through at every distance, as before.)
+ */
+export const paneUniforms: { uSolidNear: { value: number }; uSolidFar: { value: number } } = { uSolidNear: uniform(30) as N, uSolidFar: uniform(45) as N };
 
 export function makePropMaterial(o: { color: Color; roughness: number; metalness: number; emissive?: Color; emissiveIntensity?: number }): MeshStandardNodeMaterial {
   const m = new MeshStandardNodeMaterial({

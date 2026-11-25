@@ -25,7 +25,7 @@ import { MeshBuilder } from './geom/meshBuilder';
  */
 export function placeHouse(
   bd: Building, y: number, local: Map<string, MeshBuilder>, into: (material: string) => MeshBuilder,
-  o: { facing: number; foot: (x: number, z: number) => number; turn?: { angle: number; x: number; z: number }; neighbour?: (x: number, z: number) => boolean; fine?: (material: string) => MeshBuilder },
+  o: { facing: number; foot: (x: number, z: number) => number; turn?: { angle: number; x: number; z: number }; neighbour?: (x: number, z: number) => boolean; fine?: (material: string) => MeshBuilder; indoor?: (material: string) => MeshBuilder },
 ): void {
   const c = Math.cos(o.turn?.angle ?? 0), s = Math.sin(o.turn?.angle ?? 0), ox = o.turn?.x ?? 0, oz = o.turn?.z ?? 0;
   const fp = footprintOf(bd), fax = Math.cos(o.facing), faz = Math.sin(o.facing);
@@ -76,15 +76,34 @@ export function placeHouse(
       if (!weathers || v.p[1] > y + 120) return;
       v.field[3] = 1000 + o.foot(v.p[0] + v.n[0] * 0.3, v.p[2] + v.n[2] * 0.3);
     };
-    // What is slight (a glazing bar, a window's frame, a baluster) is laid apart where the caller has somewhere for it, to be left out
-    // of the picture from a distance at which it is less than a point of it (`fine` in the game's scenery).
-    const fine = o.fine;
-    if (!fine) { into(m).append(src, place); continue; }
-    const slight = (i: number) => { const d = src.detailAt(i); return d > 0 && d <= FINE; };
-    into(m).append(src, place, (i) => !slight(i));
-    fine(m).append(src, place, slight);
+    if (!o.fine && !o.indoor) { into(m).append(src, place); continue; }
+    // Where the caller has somewhere for them, two shares are laid apart, to be left out of the picture from a distance: what is
+    // slight (a glazing bar, a window's frame, a baluster: `fine`), less than a point of the picture across from some sixty metres;
+    // and what is indoors (`indoor`), seen only through the windows, which from a distance hide it (`makePaneMaterial`). But not
+    // the inner faces of the outer walls: with those kept, an open door from far off shows a room's walls and not the street behind.
+    // (Laid whole first, so that each triangle is judged where it lies; then shared out triangle by triangle, so that none falls
+    // between two shares.)
+    const laid = new MeshBuilder();
+    laid.append(src, place);
+    const share = new Uint8Array(laid.triangleCount);
+    let t = 0;
+    laid.eachTriangle((a, b, cc, mx, _my, mz, _nx, ny) => {
+      const k = t++;
+      if (o.indoor && laid.openAt(a) < 0 && laid.openAt(b) < 0 && laid.openAt(cc) < 0 && !(Math.abs(ny) < 0.5 && inDepth(mx, mz) < SHELL)) { share[k] = 2; return; }
+      if (o.fine) {
+        const da = laid.detailAt(a), db = laid.detailAt(b), dc = laid.detailAt(cc);
+        if (da > 0 && da <= FINE && db > 0 && db <= FINE && dc > 0 && dc <= FINE) share[k] = 1;
+      }
+    });
+    const as = () => {};
+    into(m).append(laid, as, (k) => share[k] === 0);
+    if (o.fine) o.fine(m).append(laid, as, (k) => share[k] === 1);
+    if (o.indoor) o.indoor(m).append(laid, as, (k) => share[k] === 2);
   }
 }
+
+/** How far within the walls' line a wall's face that looks into the house may lie and still be the house's shell (`placeHouse`). */
+const SHELL = 0.6;
 
 /** The second least measure, in centimetres, at or below which a solid is slight (`placeHouse`): a window's frame, and not a shutter. */
 export const FINE = 7.5;

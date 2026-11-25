@@ -1281,8 +1281,10 @@ The machine this is developed on now has a graphics card, and tablets were repor
     mark how slight each solid is (`markDetail`), `placeHouse` lays what is 7.5 centimetres or less in its second least measure (glazing
     bars, windows' frames, mouldings, balusters) in a group `fine`, and the game leaves a tile of it out while all of it is further than
     60 metres off (`?fine=`). A million triangles of a medium city; those drawn from the harbour fell from 5.96 million to 5.00, over the
-    whole city from 6.59 to 5.60, in a street not at all. Not timed: the pane was hidden. The insides of the houses are the next and
-    larger share, 1.87 million triangles, and wait on how the glass should hide them from a distance. *Checked:* `npm run typecheck`,
+    whole city from 6.59 to 5.60, in a street not at all. Not timed: the pane was hidden. Then, asked: the insides, laid apart (`indoor`,
+    but for the inner faces of the outer walls) and left out while further than 50 metres, the clear glass growing solid and dark
+    from 30 to 45 (`paneUniforms`, `?indoor=`): from the harbour 4.02 million triangles drawn of the first 5.96, over the whole city
+    4.60 of 6.59, in a street 1.72 of 1.90. Pictures by day and at dusk beside `?indoor=0` showed the same windows. *Checked:* `npm run typecheck`,
     `npm run build`, `tools/buildingLab.ts 300`, `tools/town.ts 2`, `tools/land.ts 2`; pictures over the roofs with and without it.
 
 ## Risks

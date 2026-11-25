@@ -165,15 +165,18 @@ export class MeshBuilder {
 
   /**
    * Copies another builder's points and triangles in, each point given to `place` first to be moved or changed, with its index in
-   * `src`. `pick`, if given, says which of `src`'s points to take: a triangle is taken where all three of its points are.
+   * `src`. `keep`, if given, says which of `src`'s triangles to take, by their order (as `eachTriangle` gives them): the points they
+   * use are taken with them, and no others.
    */
-  append(src: MeshBuilder, place: (v: { p: number[]; n: number[]; colour: number[]; field: number[]; open: number }, i: number) => void, pick?: (i: number) => boolean): void {
+  append(src: MeshBuilder, place: (v: { p: number[]; n: number[]; colour: number[]; field: number[]; open: number }, i: number) => void, keep?: (t: number) => boolean): void {
     const base = this.vertexCount;
     const v = { p: [0, 0, 0], n: [0, 0, 0], colour: [0, 0, 0], field: [0, 0, 0, 0], open: 1 };
-    // (Where only some are taken, where each one taken now is.)
-    const to = pick ? new Int32Array(src.vertexCount).fill(-1) : null;
+    // (Where only some are taken: which triangles, which points they use, and where each point taken now is.)
+    const kept = keep ? new Uint8Array(src.idx.length / 3) : null, used = keep ? new Uint8Array(src.vertexCount) : null;
+    if (kept && used) for (let t = 0; t < kept.length; t++) if (keep!(t)) { kept[t] = 1; used[src.idx[t * 3]] = used[src.idx[t * 3 + 1]] = used[src.idx[t * 3 + 2]] = 1; }
+    const to = keep ? new Int32Array(src.vertexCount).fill(-1) : null;
     for (let i = 0; i < src.vertexCount; i++) {
-      if (pick && !pick(i)) continue;
+      if (used && !used[i]) continue;
       for (let k = 0; k < 3; k++) {
         v.p[k] = src.pos.data[i * 3 + k];
         v.n[k] = src.nrm.data[i * 3 + k];
@@ -195,10 +198,7 @@ export class MeshBuilder {
       const top = Math.min(src.vertexCount, se.length >> 2);
       for (let i = 0; i < top; i++) if (se[i * 4 + 2] && at(i) >= 0) this.markCopied(at(i), se[i * 4], se[i * 4 + 1], se[i * 4 + 2]);
     }
-    for (let t = 0; t < src.idx.length; t += 3) {
-      const a = at(src.idx[t]), b = at(src.idx[t + 1]), c = at(src.idx[t + 2]);
-      if (a >= 0 && b >= 0 && c >= 0) this.addTriangle(a, b, c);
-    }
+    for (let t = 0; t < src.idx.length; t += 3) if (!kept || kept[t / 3]) this.addTriangle(at(src.idx[t]), at(src.idx[t + 1]), at(src.idx[t + 2]));
   }
 
   /** Says that the points from `from` up to the last added belong to a solid whose second least measure is `measure` metres. */
