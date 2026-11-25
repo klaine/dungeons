@@ -1288,6 +1288,15 @@ The machine this is developed on now has a graphics card, and tablets were repor
     both left out: from the harbour 40.8 milliseconds against 50.0, over the whole city 57.8 against 64.3, in a street no change. *Checked:* `npm run typecheck`,
     `npm run build`, `tools/buildingLab.ts 300`, `tools/town.ts 2`, `tools/land.ts 2`; pictures over the roofs with and without it.
 
+91. **What the build made, let go of once used.** Asked whether the game cleans up after itself. A new place or hour loads the page
+    again, and the walk page frees what it streams out; but a valley held 4.36 thousand million bytes of the browser's 4.4: the
+    builders kept after their meshes were made (1.73) and every mesh's numbers kept here besides the graphics card (1.67). The
+    builders are now let go of as each mesh is made, and the numbers of what lies beyond the house once the card has them (an empty run
+    of the same kind left, as three reads the kind later). The valley's page fell to some 3.1 and stayed there, the city's settled at
+    1.29. Not found yet: some 1.9 thousand million bytes the valley still holds beyond its cards (0.9) and meshes. *Checked:* `npm run typecheck`, `npm run build`; `__dbg.walkTest` and `__dbg.playthrough` in the city (won; two cathedral
+    doors stop the walk, off the way) and in `ink-7`, which stops at eight doorways and does not win, stuck between the passage and the
+    chapel, exactly as at the commit this work began from (`4827386`). `tools/browser/play.cjs` could not run: playwright is not installed.
+
 ## Risks
 
 | Risk | Mitigation |

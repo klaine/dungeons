@@ -498,6 +498,9 @@ async function start(): Promise<void> {
     scene.add(mesh);
     statics.push(mesh);
     parts.push({ mesh, offset: vertexTotal, count: builder.vertexCount, albedo: MEAN_ALBEDO[material] ?? 0.5, plan: builder.bakePlan() });
+    // (Let go of as soon as its mesh is made: the builders were kept with the site's description all the while it was played, a
+    // valley's 1.7 thousand million bytes of them, most of it room they had grown into and never filled.)
+    desc.meshes.delete(name);
     vertexTotal += builder.vertexCount;
     triTotal += builder.triangleCount;
   }
@@ -590,6 +593,8 @@ async function start(): Promise<void> {
       // Twigs, roots and low boughs are drawn but stop nobody.
       if (!key.startsWith('soft|') && !key.startsWith('tor|')) solidScenery.push(mesh);
     }
+    // (And this builder too, its mesh made: see the site's above.)
+    desc.scenery!.meshes.delete(key);
   }
   // Grass, flowers and leaves: one draw call for each kind.
   let cardTotal = 0;
@@ -709,6 +714,29 @@ async function start(): Promise<void> {
   merged.setIndex(new BufferAttribute(solidIndex, 1));
   await stage('Preparing collision', 0.93, 'Building the index that keeps you out of the walls');
   const bvh = new MeshBVH(merged);
+  // What lies beyond the house, its land, rock, town and trees, was kept twice once drawn: on the graphics card, and here, every one
+  // of its numbers, some 1.7 thousand million bytes in a valley, which with the builders' brought the page to the browser's limit.
+  // Collision has its own copy now (above), and nothing reads them here again; so each run of numbers is let go of once the graphics
+  // card has its own, which it makes only when the mesh is first drawn. (Not let go of outright: three reads what kind of numbers
+  // they are when it makes a new way of drawing them, the mirror's or a shadow's, so an empty run of the same kind is left in its
+  // place. Not the house's, whose light the bake writes in later, nor what grows, which is gathered afresh as the eye moves.)
+  const unloaded = new Set<{ array: ArrayLike<number> }>();
+  for (const m of scenic) {
+    if (!m.name.startsWith('scenery:')) continue;
+    const g = m.geometry;
+    for (const a of Object.values(g.attributes)) unloaded.add((a as InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as InterleavedBufferAttribute).data : a as BufferAttribute);
+    if (g.index) unloaded.add(g.index);
+    g.computeBoundingSphere();
+  }
+  const letGo = () => {
+    const backend = renderer.backend as unknown as { get(o: object): { buffer?: unknown; bufferGPU?: unknown } };
+    for (const k of unloaded) {
+      const d = backend.get(k);
+      if (!d.buffer && !d.bufferGPU) continue;
+      k.array = new (k.array.constructor as new (n: number) => ArrayLike<number>)(0);
+      unloaded.delete(k);
+    }
+  };
   // Sheep, where the place has pasture for them: stood on what the body walks on, and kept out of the house, the water and the sea.
   const rainFall = new Rain(seed), snowFall = new Snowfall(seed);
   scene.add(rainFall.mesh, snowFall.mesh);
@@ -1271,6 +1299,7 @@ async function start(): Promise<void> {
     }
     cullCards(cardMeshes, camera.position);
     for (const t of farTiles) t.mesh.visible = t.box.distanceToPoint(camera.position) < t.far;
+    if (unloaded.size && tick % 30 === 5) letGo();
     water.update(time, camera, renderer.getDrawingBufferSize(drawn2).y);
     sea?.update(time);
     for (const f of floats) {
