@@ -576,7 +576,7 @@ async function start(): Promise<void> {
       move(m.instanceMatrix as unknown as BufferAttribute, 16, 'matrix');
       const at = m.geometry.getAttribute('aAt'), centre = m.geometry.getAttribute('aCentre');
       if (at) move(at as BufferAttribute, 4, 'stand');
-      if (centre) move(centre as BufferAttribute, 3, 'point');
+      if (centre) move(centre as BufferAttribute, centre.itemSize, 'point');
       m.computeBoundingSphere();
     }
   };

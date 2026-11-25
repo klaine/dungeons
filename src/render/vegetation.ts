@@ -746,6 +746,8 @@ export function makeCards(set: CardSet, texture: Texture, level?: TreeLevel): In
   const thinned = (set.kind === 'leaf' || set.kind === 'needle' || set.kind === 'pine') && (!levelled || levelled === 'whole') && new URLSearchParams(location.search).get('thin') !== '0';
   const materialFor = (layer: 'painted' | 'blades' | 'sprigs' | 'far'): MeshStandardNodeMaterial => {
     const real = layer === 'blades', sprig = layer === 'sprigs', far = layer === 'far';
+    // Each card's centre, and where cards thin with distance its rank in its block as the fourth number (`ranked` below).
+    const centre: N = attribute('aCentre', thinned && !sprig ? 'vec4' : 'vec3');
     const material = new MeshStandardNodeMaterial({
       map: real ? null : sprig ? (texture.userData.single as Texture) : texture, alphaTest: real ? 0 : 0.42, side: DoubleSide, roughness: 0.82, metalness: 0, alphaToCoverage: !real, vertexColors: real || sprig,
     });
@@ -806,14 +808,14 @@ export function makeCards(set: CardSet, texture: Texture, level?: TreeLevel): In
       // twentieth of the ranks, so that cards go one by one and not in a ring; and those left grow (`LEAF_THIN.grow`).
       if (thinned && layer === 'painted') {
         const share: N = float(1).sub(smoothstep(float(LEAF_THIN.near), float(LEAF_THIN.far), distance(leafEye as N, at.xyz)).mul(1 - LEAF_THIN.least)).toVar();
-        const stays: N = clamp(share.sub(attribute('aRank', 'float')).div(0.05), 0, 1);
+        const stays: N = clamp(share.sub(centre.w).div(0.05), 0, 1);
         p.assign(mix(at.xyz, p, stays.mul(pow(share, -LEAF_THIN.grow))));
       }
       return p;
     })();
     // Shade every card as part of one rounded body about its centre, not as a flat sheet. (A normal
     // given like this is not turned round on back faces, which a two-sided material would do to its own.)
-    const round: N = transformNormalToView(normalize(positionWorld.sub(attribute('aCentre', 'vec3'))));
+    const round: N = transformNormalToView(normalize(positionWorld.sub(centre.xyz)));
     // Leaves are lit both ways at once: as parts of the crown's rounded body, which gives the crown its light side and its dark, and each
     // as it lies on its twig, which gives one leaf a gleam and its neighbour none. And a leaf's skin is waxy: it throws the sun back.
     const relief = set.kind === 'leaf' ? (texture.userData.relief as Texture | undefined) : undefined;
@@ -847,14 +849,18 @@ export function makeCards(set: CardSet, texture: Texture, level?: TreeLevel): In
     // (Where cards thin out with distance, each block's in an order of their own, dealt from where each stands: the first are the last to go.)
     const list = thinned ? block.map((i) => ({ i, key: Math.sin(set.matrices[i * 16 + 12] * 12.9898 + set.matrices[i * 16 + 14] * 78.233 + set.matrices[i * 16 + 13] * 37.719) * 43758.5453 })).map((q) => ({ ...q, key: q.key - Math.floor(q.key) })).sort((a, b) => a.key - b.key).map((q) => q.i) : block;
     const n = list.length;
-    const matrices = new Float32Array(n * 16), colours = new Float32Array(n * 3), centres = new Float32Array(n * 3), stands = new Float32Array(n * 4);
+    // (A card's rank, where cards thin, rides with its centre and not as a run of its own: WebGPU lets a mesh have eight runs of numbers,
+    // and a world's whole trees, levelled and thinned, had nine, so that their leaves were never drawn. See `docs/04-look.md`, *Performance*.)
+    const ranked = thinned ? 4 : 3;
+    const matrices = new Float32Array(n * 16), colours = new Float32Array(n * 3), centres = new Float32Array(n * ranked), stands = new Float32Array(n * 4);
     const trees = levelled ? new Float32Array(n * 4) : null;
     list.forEach((i, k) => {
       if (trees) for (let c = 0; c < 4; c++) trees[k * 4 + c] = set.trees![i * 4 + c];
       for (let c = 0; c < 16; c++) matrices[k * 16 + c] = set.matrices[i * 16 + c];
       for (let c = 0; c < 3; c++) stands[k * 4 + c] = set.matrices[i * 16 + 12 + c];
       stands[k * 4 + 3] = Math.hypot(set.matrices[i * 16], set.matrices[i * 16 + 1], set.matrices[i * 16 + 2]);
-      for (let c = 0; c < 3; c++) { colours[k * 3 + c] = set.colours[i * 3 + c]; centres[k * 3 + c] = set.centres[i * 3 + c]; }
+      for (let c = 0; c < 3; c++) { colours[k * 3 + c] = set.colours[i * 3 + c]; centres[k * ranked + c] = set.centres[i * 3 + c]; }
+      if (thinned) centres[k * 4 + 3] = k / n;
     });
     for (const { layer, base, material } of layers) {
       // Each block has its own geometry object, sharing the shape's buffers, because the centres are per card.
@@ -869,10 +875,9 @@ export function makeCards(set: CardSet, texture: Texture, level?: TreeLevel): In
         for (let k = 0; k < m; k++) for (let c = 0; c < size; c++) to[k * size + c] = from[k * every * size + c];
         return to;
       };
-      geometry.setAttribute('aCentre', new InstancedBufferAttribute(pick(centres, 3), 3));
+      geometry.setAttribute('aCentre', new InstancedBufferAttribute(pick(centres, ranked), ranked));
       geometry.setAttribute('aAt', new InstancedBufferAttribute(pick(stands, 4), 4));
       if (trees) geometry.setAttribute('aTree', new InstancedBufferAttribute(pick(trees, 4), 4));
-      if (thinned) geometry.setAttribute('aRank', new InstancedBufferAttribute(Float32Array.from({ length: n }, (_, k) => k / n), 1));
       const mesh = new InstancedMesh(geometry, material, m);
       mesh.instanceMatrix.setUsage(StaticDrawUsage);
       (mesh.instanceMatrix.array as Float32Array).set(pick(matrices, 16));
