@@ -1293,7 +1293,9 @@ The machine this is developed on now has a graphics card, and tablets were repor
     builders kept after their meshes were made (1.73) and every mesh's numbers kept here besides the graphics card (1.67). The
     builders are now let go of as each mesh is made, and the numbers of what lies beyond the house once the card has them (an empty run
     of the same kind left, as three reads the kind later). The valley's page fell to some 3.1 and stayed there, the city's settled at
-    1.29. Not found yet: some 1.9 thousand million bytes the valley still holds beyond its cards (0.9) and meshes. *Checked:* `npm run typecheck`, `npm run build`; `__dbg.walkTest` and `__dbg.playthrough` in the city (won; two cathedral
+    1.29. Then the cards: the planted sets, kept as lists by the description
+    (0.42), are held as runs of four bytes and let go of, and every card mesh's numbers but the near leaves' once the card has them
+    (0.42): the valley's page, collected, 3.4 down to 1.63. *Checked:* `npm run typecheck`, `npm run build`; `__dbg.walkTest` and `__dbg.playthrough` in the city (won; two cathedral
     doors stop the walk, off the way) and in `ink-7`, which stops at eight doorways and does not win, stuck between the passage and the
     chapel, exactly as at the commit this work began from (`4827386`). `tools/browser/play.cjs` could not run: playwright is not installed.
 

@@ -1,6 +1,6 @@
 import { cityAsked } from '../core/town';
 import {
-  Box3, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, BoxGeometry, BufferAttribute, InterleavedBufferAttribute, BufferGeometry, Color, FrontSide, InstancedMesh, PointLight, DirectionalLight, DoubleSide, Mesh, MeshBasicMaterial,
+  Box3, InstancedBufferAttribute, Texture, ACESFilmicToneMapping, AgXToneMapping, NeutralToneMapping, BoxGeometry, BufferAttribute, InterleavedBufferAttribute, BufferGeometry, Color, FrontSide, InstancedMesh, PointLight, DirectionalLight, DoubleSide, Mesh, MeshBasicMaterial,
   SphereGeometry,
   Material, MeshStandardMaterial, PCFShadowMap, PerspectiveCamera, PlaneGeometry, Ray, Scene, SRGBColorSpace,
   Vector2, Vector3, Matrix4, Quaternion,
@@ -617,6 +617,10 @@ async function start(): Promise<void> {
         for (let c = 0; c < 3; c++) { set.colours.push(whole.colours[i * 3 + c]); set.centres.push(whole.centres[i * 3 + c]); }
       }
     }
+    // (Held as runs of numbers of four bytes from here on, not as lists of eight: the near leaves keep their set to gather from as
+    // the eye moves, and a valley's sets were 420 million bytes as lists. Nothing adds to a set after this.)
+    const runs = (a: ArrayLike<number> | undefined) => (a && !(a instanceof Float32Array) ? Float32Array.from(a) : a) as unknown as number[];
+    set = { ...set, matrices: runs(set.matrices), colours: runs(set.colours), centres: runs(set.centres), ...(set.trees ? { trees: runs(set.trees) } : {}) };
     await stage('Planting grass, leaves and flowers', 0.82 + 0.05 * (cardTotal / Math.max(1, cardAll)), `${Math.round(cardTotal).toLocaleString('en')} cards of ${Math.round(cardAll).toLocaleString('en')}`);
     for (const cards of makeCards(set, paintCards(set.kind))) {
       // What grows low on the ground is left out of the picture still water mirrors: there it is
@@ -630,6 +634,8 @@ async function start(): Promise<void> {
     }
     cardTotal += set.matrices.length / 16;
   }
+  // (The sets as planted are not wanted again: those the cards still read are their own copies, above.)
+  if (desc.scenery) desc.scenery.cards = [];
   await stage('Filling the water', 0.88);
   // Deep water takes its colour from the sky over it: a dark green by day, nearly black by night.
   const water =new Water(desc.water ?? [], desc.streams ?? [], {
@@ -721,7 +727,19 @@ async function start(): Promise<void> {
   // they are when it makes a new way of drawing them, the mirror's or a shadow's, so an empty run of the same kind is left in its
   // place. Not the house's, whose light the bake writes in later, nor what grows, which is gathered afresh as the eye moves.)
   const unloaded = new Set<{ array: ArrayLike<number> }>();
+  // (And the cards, but those that are gathered afresh as the eye moves (`sprigs`), and the painted pictures of every material.)
+  const pictures = new Set<Texture>();
   for (const m of scenic) {
+    if ((m as InstancedMesh).isInstancedMesh && m.userData.layer !== 'sprigs') {
+      const im = m as InstancedMesh;
+      if (!im.boundingSphere) im.computeBoundingSphere();
+      unloaded.add(im.instanceMatrix);
+      if (im.instanceColor) unloaded.add(im.instanceColor);
+      for (const a of Object.values(im.geometry.attributes)) if ((a as InstancedBufferAttribute).isInstancedBufferAttribute) unloaded.add(a as InstancedBufferAttribute);
+      continue;
+    }
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    for (const mat of mats) for (const v of Object.values(mat)) if ((v as Texture)?.isTexture && ArrayBuffer.isView(((v as Texture).image as { data?: unknown } | undefined)?.data)) pictures.add(v as Texture);
     if (!m.name.startsWith('scenery:')) continue;
     const g = m.geometry;
     for (const a of Object.values(g.attributes)) unloaded.add((a as InterleavedBufferAttribute).isInterleavedBufferAttribute ? (a as InterleavedBufferAttribute).data : a as BufferAttribute);
@@ -729,12 +747,20 @@ async function start(): Promise<void> {
     g.computeBoundingSphere();
   }
   const letGo = () => {
-    const backend = renderer.backend as unknown as { get(o: object): { buffer?: unknown; bufferGPU?: unknown } };
+    const backend = renderer.backend as unknown as { get(o: object): { buffer?: unknown; bufferGPU?: unknown; texture?: unknown; textureGPU?: unknown } };
     for (const k of unloaded) {
       const d = backend.get(k);
       if (!d.buffer && !d.bufferGPU) continue;
       k.array = new (k.array.constructor as new (n: number) => ArrayLike<number>)(0);
       unloaded.delete(k);
+    }
+    // (A picture's size is kept with it; only its points are let go of.)
+    for (const t of pictures) {
+      const d = backend.get(t);
+      if (!d.texture && !d.textureGPU) continue;
+      const img = t.image as { data: ArrayBufferView };
+      img.data = new (img.data.constructor as new (n: number) => ArrayBufferView)(0);
+      pictures.delete(t);
     }
   };
   // Sheep, where the place has pasture for them: stood on what the body walks on, and kept out of the house, the water and the sea.
@@ -1299,7 +1325,7 @@ async function start(): Promise<void> {
     }
     cullCards(cardMeshes, camera.position);
     for (const t of farTiles) t.mesh.visible = t.box.distanceToPoint(camera.position) < t.far;
-    if (unloaded.size && tick % 30 === 5) letGo();
+    if ((unloaded.size || pictures.size) && tick % 30 === 5) letGo();
     water.update(time, camera, renderer.getDrawingBufferSize(drawn2).y);
     sea?.update(time);
     for (const f of floats) {
