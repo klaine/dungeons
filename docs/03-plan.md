@@ -1284,7 +1284,8 @@ The machine this is developed on now has a graphics card, and tablets were repor
     whole city from 6.59 to 5.60, in a street not at all. Not timed: the pane was hidden. Then, asked: the insides, laid apart (`indoor`,
     but for the inner faces of the outer walls) and left out while further than 50 metres, the clear glass growing solid and dark
     from 30 to 45 (`paneUniforms`, `?indoor=`): from the harbour 4.02 million triangles drawn of the first 5.96, over the whole city
-    4.60 of 6.59, in a street 1.72 of 1.90. Pictures by day and at dusk beside `?indoor=0` showed the same windows. *Checked:* `npm run typecheck`,
+    4.60 of 6.59, in a street 1.72 of 1.90. Pictures by day and at dusk beside `?indoor=0` showed the same windows. Timed with the pane shown, against
+    both left out: from the harbour 40.8 milliseconds against 50.0, over the whole city 57.8 against 64.3, in a street no change. *Checked:* `npm run typecheck`,
     `npm run build`, `tools/buildingLab.ts 300`, `tools/town.ts 2`, `tools/land.ts 2`; pictures over the roofs with and without it.
 
 ## Risks
