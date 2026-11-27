@@ -58,7 +58,8 @@ export class Player {
    */
   readonly blockers: { min: Vector3; max: Vector3; active: boolean; frame?: BlockerFrame }[] = [];
   private jumpQueued = false;
-  private velocity = new Vector3();
+  /** How fast the body goes, metres a second (stilled by what carries it, as a lift of the deeps does: `WorldCaves.hold`). */
+  readonly velocity = new Vector3();
   private onGround = false;
   /** Whether the player is standing on something, and whether they are running: for footsteps. */
   get grounded(): boolean { return this.onGround; }

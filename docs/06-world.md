@@ -998,6 +998,128 @@ leaves both the game and the walk working:
    (from the heights about it), for the land between places that no bake reaches; lakes and rivers; the crags near the walker carved.
 6. **The world the default.** The game's own page opens on the world; single places stay, for making and checking them.
 
+## Caves and dungeons in the world
+
+Asked (27 November 2026): "Fetch the dungeon and depts generator from horsemountain repo and adapt for this, I think it is more
+advanced than what we have here in dungeons", and then "I think it could be a good fit for this main game world". The downhill game,
+split from this repository into klaine/horsemountain, had grown a cave halfway down each run with a camp before it, leading into a
+dungeon grown as watabou's One Page Dungeon grows one, by tags, and the deeps, a way under the mountain from one dungeon to another.
+The first part is brought here, into the walk page: caves in the world's hillsides and their dungeons. The deeps, and the foes and loot
+that came with them there, are left for later (the world game has none of either yet; its play is keys and locks).
+
+*What a dungeon is* (`src/core/dungeon.ts`, the downhill game's own layout, unchanged but for the odds of its size): a lattice of
+squares three metres broad, up to 19 across and 17 deep; rooms grown off one another down straight corridors from an antechamber
+inside the gate, each where it and its corridor fit in solid rock with a square of rock about them, as a tree, and a few corridors cut
+after between rooms that face each other, for ways round. Its tags: *size* (small, medium, large: five to thirteen rooms, one or two
+stairs down), *layout* (ordered, winding, chaotic, compact: the rooms' sizes, how often one is set off the last laid, how long the
+corridors run, how many ways round), *levels* (flat, or a level down by a stair, 2.6 metres), and *theme* (a tomb, a temple, a prison,
+a vault: what its rooms are, the last room, whether its largest is a hall of pillars, how its doorways are hung, a prison's small rooms
+cells). The last room, furthest from the gate, behind a portcullis, holds a chest; the place is named (*The Barrow of Hrothgar the
+Unbowed*) and each room given a line said as it is come into. In the world medium is dealt more often than small or large (on the run
+small was most often had, a dungeon there being a stop on the way down).
+
+*Where caves stand* (`src/core/cave.ts`). First roughly, when the ways are laid (`caveSpots`): beside each way every thirty metres, on
+either side, a mouth 22 or 27 metres off it facing it, the way in square to it or turned 25 degrees, tried on the world's lattice
+(`trySite`): the land must rise from the mouth into the hill steeply enough for the tunnel's roof, five metres over its floor, to come
+under it within sixteen metres; the camp before the mouth, a round 7.5 metres across its middle, must want less than a metre and a
+fifth of cutting and filling on the whole; the land either side of the mouth must stand near the face's height (where it falls away,
+the face of rock stood out from the hillside beside the mouth, a wall with nothing behind it); nothing may stand within reach: the
+ways' beds, the water, and any place (a kilometre and a tenth from a valley head or a harbour town, whose land fills a square up to a
+kilometre and a half across, eight hundred metres from the rest). The best spot of each stretch of eighty metres, kept 700 metres apart,
+up to eight to a world (`?caves=` another number, `0` none). On `w2`, six spots, found in a quarter of a second. Then exactly, when
+the walker comes within 500 metres and the land at a metre is in for ninety metres about a spot (`findCaveSite`, `src/worldwalk/caves.ts`):
+the same test on the land as it is drawn, for mouths a few metres either way about the spot's and ways in turned up to twenty degrees
+from it, the best kept; how deep the dungeon lies under the mouth (at least 2.5 metres, and 2.4 metres of land over every roof), and
+so how long the tunnel is, at a grade of three in ten; and how far in the hole behind the mouth reaches. On `w2`, five of the six
+spots took a cave; the sixth found none on the land at a metre. Each dungeon's seed is the world's and where its spot is (from its
+number alone, seeds alike but for their last letter gave dungeons alike).
+
+*How it is cut into the land.* The land at a metre is a lattice of heights, which can have no overhang, so the cave's first metres are
+not under it but under a mound of their own (as on the run): the camp is levelled, and under the mouth and the tunnel's first metres
+(`withCave`, laid into the squares after the houses' grounds, as one of them, and left level at half a metre, `caveOpen`); behind the
+mouth a hole in the land as far as the tunnel is too near the surface (`inCaveHole`), where the squares' triangles are not drawn
+(`squareBuilders`'s `skip`) and the body is not held by the ground (`WorldColliders`' `skip`); every point within three metres of the
+hole is kept in every mesh of its square, as at a place's edge, so that no coarse triangle is drawn over the mouth from far off. Once a
+cave is laid the land it changes is made again (`remakeAbout`, as when a place comes in), and a square that was asked for before a cave
+near it was laid, and comes back without it, is asked for again. Nothing grows on the camp or the mound, and no tree stands within four
+metres of them.
+
+*What is drawn* (`src/render/cave.ts`, the downhill game's `Cave` less the skiing's: the ski rack, the horse, the orcs' ways, the snow):
+the mound over the hole, turfed where it faces up, and the face of rock across its front with the mouth in it, the rock darkened and
+warmed from the torchlit picture it is painted with; the camp, a fire in a ring of stones with its smoke and its light, logs to sit on,
+wood stacked, a torch on a post either side of the mouth; the tunnel, its rock and its floor of trodden earth; the gate, a wall of
+dressed stone; the dungeon, its floors, roofs, walls, stairs and doorways, a hall's pillars, its doors standing open and its
+portcullises drawn up; what stands in each room as its kind has it (`src/render/dungeonProps.ts`, the run's props unchanged: barrels,
+crates, coffins, bones, altars, candles, bookcases, banners, braziers, gold); and the chest. Inside, everything is lit by its torches,
+worked out once for each point (`bake`), and by the day at the mouth, the light carried in and the campfire's, and by nothing else: the
+world's pages light every standard material with their sky's picture of the world about it (`scene.environment`), which lit the
+stone grey-blue as if in the open, so what is inside is made with a material that takes none (`CaveMaterial`). The mound and its face cast the sun's shadow from both their sides
+(a material drawn from its front alone casts from its back faces alone: the mound cast none, and the face its own outline, the mouth a
+hole of light in the shadow before it), and into the finer picture from the sun about the walker as a place does. A cave is built when the
+walker comes within 240 metres, in 20 to 60 milliseconds (300 the first time, when its pictures are painted), and let go of past 360.
+
+*Walking it.* What is solid of a cave, its stone, the mound and its face, and everything one would walk round as a post of six sides,
+is one mesh with its tree of bounds among `WorldColliders.others`, so the game's own body walks in at the mouth, down the tunnel, up and
+down the stairs and round what stands about, as it walks a place. The page keeps the body from sinking under the land, and lets it be
+under the land where it is inside a cave. What each room is comes up as it is come into, the dungeon's name and tags at its camp, and
+the chest opens when the walker comes to it. *Checked* in the browser on `w2`: the body, steered by a script along the way from the
+camp to the chest (`__walk.caveWay(n)`: the fewest squares by the corridors, doorways and stairs), walked from the camp of the second cave (then seeded by its number:
+*The Temple of the Winter King*, a medium chaotic temple on two levels, nine rooms, seventy torches) in at the mouth, down the tunnel from 75.9 to
+73.4 metres, through the dungeon, down its stair to 70.8 and to the sanctum's chest, which opened, held up once only where the way's
+point lay inside the sanctum's dais; and in the fifth, *The Hoard of the Mountain Witch* (five rooms on two levels), the same way with nothing in its way. In the console:
+`__walk.caves()` (each spot, whether laid, how deep, what its dungeon is), `__walk.goCave(n, 'camp' | 'gate' | 'tomb' | 'room' |
+'stair', room)`, and `?dungeon=small,tomb` asks every dungeon for those tags. `npx tsx tools/dungeonPlans.ts <out.html> [n] [seed]`
+draws the plans of `n` dungeons of each size, of every layout and theme in turn, without a browser.
+
+*The deeps* (asked: "Deeps next"). Caves now come in pairs where they can: to each cave kept, the best spot found 170 to 380 metres
+from it and clear of every other cave (`caveSpots`, `PAIR`); on the downhill run the two caves of a run that parts were a hundred to
+three hundred metres apart, and the world's caves, seven hundred and more, would have had the deeps run under valleys and a hundred
+metres down. Each dungeon of a pair has a way out cut toward the other (`dungeonOf` with `toward`, `cutDeepDoor`), and the deeps
+between the two doors (`deepDoorOf`) are planned once both caves are laid and the walker is near either (`planDeeps`,
+`src/core/deeps.ts`, horsemountain's plan unchanged: ways down and up of seven kinds, among them a chain lift; chambers of eight; side
+ways to named rooms and ways round; torches, braziers, pools and chests), under the world's lattice less three metres, which is the
+same however much of the land at a metre is in. A cave waits for its partner to be laid before it is built (its dungeon is laid with
+or without its way out), up to half a minute; a cave whose partner finds no place on the land at a metre has no deeps. They are drawn
+by `src/render/deeps.ts` (horsemountain's `Deeps`, less its foes), with the material that takes no light from the sky's picture.
+
+The body does not walk the deeps' stone, which is open over the chasms and the shafts, but a floor made for it from the plan
+(`Deeps.solid`): at each metre of every line as broad as may be walked there, sloping as the line rises and falls, with a rail either
+side a little over a head high, left out where another stretch may be walked just past it (where a side way leaves, inside a bend, in
+a chamber), the lines' ends closed but at a door and where a side way leaves or comes back; as horsemountain's `walk` kept one on foot
+within that breadth. A lift carries the body on its platform (`stepLifts`; its platform among what the body stands on, made again as
+it moves, `liftSolid`), comes when called from along the way, and will not carry one again until they have stepped off it (stood
+still on it once there, they were carried straight back). Walls stand about its well on the three sides the way does not come from,
+the platform's breadth out (a wall across the way's end, through the well's middle, stood where the lift sets one down: put out of it
+into the well, the body fell, was put back and fell again, found by the person trying it). One fallen from the ways all the same is
+put back on the floor of the stretch nearest, judged by height as well as place (`rescue`; judged by place alone, one come down a lift
+was put back at its top). What each place is called is said as it is come into, and a chest opens when the walker comes to it.
+
+What is drawn underground (asked: "it draws over a million triangles in the depths, so culling is not working?"): of some five million
+triangles in the scene, the world above was drawn behind the rock, and the deeps' stone was four meshes reaching from one end of them
+to the other, never left out. Now every cave and the deeps are drawn on a layer of their own as well (`UNDER_LAYER`), and while the eye
+is shut in under the land (in the deeps, or in a dungeon out of sight of its mouth: `WorldCaves.buried`, `Cave.shutIn`) the camera
+draws that layer alone; the finer picture from the sun is not drawn again (a million triangles every few seconds, as the land about
+changed); the world's air is off (its haze and its mist, reckoned by distance and height, lay over the deeps' halls as over a valley,
+pale from end to end). The deeps' stone is cut into pieces fifty metres square, and every instanced mesh of what stands about in them
+into as many as there are such squares its copies stand in (`splitByCell`, `splitInstances`). *Measured* by the renderer's own count, standing in
+`w2`'s deeps between caves 8 and 9: 100,000 to 440,000 triangles a frame, as much of the deeps as is in view, with no frame more,
+where every frame had been 350,000 to 440,000 and one in three some 1.3 to 1.6 million.
+
+*Checked* in the browser on `w2`: four pairs found; deeps between caves 1 and 2 (1,074 metres, 620 of them the way through, seven side
+ways, planned in 32 milliseconds and built in 1.2 seconds) and between 8 and 9 (815 metres; built in 0.9 to 1.3 seconds); caves 4 and
+5 found no place, and their partners have none. The body, steered along the way through by a script (`__walk.deepsWay(n)`), walked
+the deeps between 8 and 9 from the way out of cave 8's dungeon to cave 9's door, 623 metres, never under the way's floor, stepping
+round five boulders standing on the line; and, with another seed (`?deeps=lift 2`), rode its chain lift down from 36.6 metres to 7.0,
+stood still on it at the foot and at the top, ten seconds each, without being carried off or falling, rode it up again, and walked
+the rest, 691 metres, through cave 9's door into its dungeon. In the console: `__walk.caves()` (now `{ caves, deeps }`),
+`__walk.deeps(n)`, `__walk.deepsWay(n)`, `__walk.goCave(n, 'exit')`, `__walk.lattice(x, z)`; `?deeps=<seed>` lays every pair's deeps
+from that seed instead.
+
+*Not done.* No tool checks caves or the deeps without a browser (their drawing paints its pictures on canvases); building the deeps
+takes about a second on the page's own thread, which the walker feels as a stall; the frame has not been timed at a cave; the foes
+and the loot are horsemountain's still; the caves and the deeps are on no map; every dungeon so far lies at the least depth, its
+tunnel some fifteen metres long, the hills beside the ways rising well over it.
+
 ## A ski run in winter
 
 Asked, of the downhill run's page (`lab/slope.html`): "a 100m wide nearland slice of our actual winter gameworld starting on high

@@ -24,6 +24,8 @@ import { RouteReply, RouteWalk } from './routeMode';
 import { WalkTouch } from './touch';
 import { Ferry, PlacePlan, Rider, WalkMap } from './travel';
 import { Sound, Surface } from '../app/sound';
+import { caveSpots, inCaveHole, nearCave } from '../core/cave';
+import { UNDER_LAYER, WorldCaves } from './caves';
 
 /**
  * A walk over a world's land at a metre, streamed in (`docs/06-world.md`), drawn as the game draws:
@@ -115,6 +117,8 @@ async function start(): Promise<void> {
   renderer.setSize(innerWidth, innerHeight);
   const scene = new Scene(), camera = new PerspectiveCamera(62, innerWidth / innerHeight, 0.08, 14000);
   camera.layers.enable(1);
+  /** What the camera draws out in the world (as against shut in under it, `WorldCaves.buried`). */
+  const surfaceLayers = camera.layers.mask;
   window.addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
   // ---- the world, from its worker; and meanwhile the surfaces painted
@@ -161,8 +165,10 @@ async function start(): Promise<void> {
   // (What grows reads what lies at a point through these: on the route page, nothing grows on the way, nor trees close beside it.)
   let growCover = coverAt, treeCover = coverAt;
   // (And nothing of the world's grows inside a place standing in it, which has its own: `placesBuilt`, below.)
-  const growHere = (x: number, z: number) => (placesBuilt.inside(x, z) ? COVER.shore : growCover(x, z));
-  const treesHere = (x: number, z: number) => (placesBuilt.inside(x, z) ? COVER.shore : treeCover(x, z));
+  // (Nor on a cave's camp or its mound, nor trees close about them: `caves`, below, once the ways are laid.)
+  let caves: WorldCaves | null = null;
+  const growHere = (x: number, z: number) => (placesBuilt.inside(x, z) || caves?.ground(x, z, 0.5) ? COVER.shore : growCover(x, z));
+  const treesHere = (x: number, z: number) => (placesBuilt.inside(x, z) || caves?.ground(x, z, 4) ? COVER.shore : treeCover(x, z));
   // The sea far off: one sheet at its level, out beyond the world's edge, smooth enough to show the sky; a little under the game's own
   // sea, which is drawn about the walker (`WorldSea`, below) out to three and a half kilometres, and only beyond it: a ring about the
   // game's sea's middle, which `WorldSea` moves with it. (A whole sheet under it showed through where the swell's troughs, 0.8 metres
@@ -178,6 +184,8 @@ async function start(): Promise<void> {
   // (That picture is drawn again when the walker has gone a hundred metres, and when land or a place has come or gone within its
   // reach, then no oftener than every three seconds: squares come in a few a frame, and each drawing costs about a frame.)
   let middleDirty = true, middleDrawn = -Infinity;
+  /** Whether the eye is shut in under the land, in a cave or the deeps, where nothing of the world above is drawn (`WorldCaves.buried`). */
+  let buried = false;
 
   // ---- tiles and squares, from the workers
   const tiles = new Map<string, TileData>(), tileWait = new Map<string, Promise<TileData>>(), tileResolve = new Map<string, (t: TileData) => void>();
@@ -236,6 +244,9 @@ async function start(): Promise<void> {
   const cores = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 4) - 1));
   const pool = Array.from({ length: cores }, () => ({ w: new Worker(new URL('./squareWorker.ts', import.meta.url), { type: 'module' }), busy: false, has: new Set<string>() }));
   const squares = new Map<string, Sq>(), pending = new Set<string>(), squareMs: number[] = [];
+  /** How many caves had been laid when each square pending was asked for: one that comes back made without a cave laid since is asked for again. */
+  const askedWith = new Map<string, number>();
+  const cavesNear = (x0: number, z0: number, size: number) => (caves?.sites ?? []).filter((c) => nearCave(c, x0 + size / 2, z0 + size / 2, size / 2));
   const finePending = new Set<string>(), fineMs: number[] = [];
   // (Not on the route page: the tussocks and rills of the half metre would be laid on the way's bed too.)
   let fineOn = !route && readFine();
@@ -249,6 +260,7 @@ async function start(): Promise<void> {
       return;
     }
     pending.delete(key); squareMs.push(m.ms);
+    if ((askedWith.get(key) ?? 0) < (caves?.sites.length ?? 0) && cavesNear(m.x0, m.z0, SQUARE.size).some((c) => caves!.sites.indexOf(c) >= (askedWith.get(key) ?? 0))) return;
     if (colliders.covers(m.x0, m.z0, m.x0 + SQUARE.size, m.z0 + SQUARE.size)) landVersion++;
     squares.set(key, { i: m.i, j: m.j, x0: m.x0, z0: m.z0, heights: m.heights, errors: m.errors, meshes: null, level: -1, triangles: 0, fine: null, fineShown: false, fineWanted: false, farMesh: null, farLevel: -1, farTriangles: 0, nearWanted: true, farWanted: false });
   };
@@ -262,7 +274,8 @@ async function start(): Promise<void> {
     // (Only the places near enough to reach into it, as `makeSquare` reckons: a mountain top's hole is a lattice of some megabytes.)
     const [x0, z0] = squareOrigin(grid, i, j), mx = x0 + SQUARE.size / 2, mz = z0 + SQUARE.size / 2;
     const holes = placesBuilt.holes().filter((h) => { const r = Math.hypot(h.hx, h.hz) + 600 + SQUARE.size; return Math.abs(mx - h.cx) < r && Math.abs(mz - h.cz) < r; });
-    worker.w.postMessage({ i, j, seed: W.plan.n, grid, need, tiles: send, grounds, ways: waysAbout(x0, z0, x0 + SQUARE.size, z0 + SQUARE.size), holes });
+    askedWith.set(key, caves?.sites.length ?? 0);
+    worker.w.postMessage({ i, j, seed: W.plan.n, grid, need, tiles: send, grounds, ways: waysAbout(x0, z0, x0 + SQUARE.size, z0 + SQUARE.size), holes, caves: cavesNear(x0, z0, SQUARE.size) });
   };
   /** Asks a worker to split a square into four at half a metre, from its own heights. */
   const requestFine = (sq: Sq) => {
@@ -270,7 +283,7 @@ async function start(): Promise<void> {
     if (!worker || finePending.has(key)) return;
     worker.busy = true; finePending.add(key);
     const heights = sq.heights.slice();
-    worker.w.postMessage({ type: 'fine', i: sq.i, j: sq.j, x0: sq.x0, z0: sq.z0, heights, seed: W.plan.n, grounds }, [heights.buffer]);
+    worker.w.postMessage({ type: 'fine', i: sq.i, j: sq.j, x0: sq.x0, z0: sq.z0, heights, seed: W.plan.n, grounds, caves: cavesNear(sq.x0, sq.z0, SQUARE.size) }, [heights.buffer]);
   };
   const squareAt = (x: number, z: number) => squares.get(`${Math.floor((x + grid.hx) / SQUARE.size)},${Math.floor((z + grid.hz) / SQUARE.size)}`);
   /** A height from a square's lattice, at a point given in its points from its north-west corner. */
@@ -379,7 +392,7 @@ async function start(): Promise<void> {
   // by the trunks of trees (`WorldColliders`: a patch of ground about it, made again as it goes). The first step of the world becoming
   // the game (`docs/06-world.md`, *The world as the game*); the walk had been a camera slid over the ground.
   let landVersion = 0;
-  const colliders = new WorldColliders(heightAt, (x0, z0, x1) => treesIn(x0, z0, x1 - x0, treesHere, heightAt, W.plan.n, depthAt).map((t) => ({ x: t.x, z: t.z, r: Math.max(0.2, t.girth * 1.1) })), (x, z) => placesBuilt.inside(x, z, 0.5));
+  const colliders = new WorldColliders(heightAt, (x0, z0, x1) => treesIn(x0, z0, x1 - x0, treesHere, heightAt, W.plan.n, depthAt).map((t) => ({ x: t.x, z: t.z, r: Math.max(0.2, t.girth * 1.1) })), (x, z) => placesBuilt.inside(x, z, 0.5) || !!caves?.inHole(x, z));
   // Places built into the world as one comes to them (`WorldPlaces`, step 2): every kind. `?places=0` builds none.
   // The places' games speak through a line low in the view, as the game's own does (its `toast`), and the keys held are in the panel.
   const toastLine = document.createElement('div');
@@ -446,6 +459,9 @@ async function start(): Promise<void> {
   /** Where a square's triangles are left out, under a place standing in the world: only for a square that reaches into one. */
   const underPlace = (x0: number, z0: number, size: number) => {
     const near = placesBuilt.holes().some((h) => Math.hypot(Math.max(0, x0 - h.cx, h.cx - x0 - size), Math.max(0, z0 - h.cz, h.cz - z0 - size)) < Math.hypot(h.hx, h.hz));
+    // (And over a cave's hole, the tunnel's first metres, which the cave's mound covers.)
+    const holes = cavesNear(x0, z0, size);
+    if (holes.length) return (x: number, z: number) => (near && placesBuilt.inside(x, z, 2.5)) || holes.some((c) => inCaveHole(c, x, z));
     return near ? (x: number, z: number) => placesBuilt.inside(x, z, 2.5) : undefined;
   };
   const drawn = new Vector2();
@@ -473,6 +489,32 @@ async function start(): Promise<void> {
     for (const [k, f] of fars) { const [i, j] = k.split(',').map(Number), [fx, fz] = squareOrigin(grid, i, j); if (near(fx, fz, SQUARE.size)) { drop(f.meshes); fars.delete(k); } }
     middleDirty = true; light.redraw(); landVersion++;
   };
+  // ---- The caves in the hillsides (`caves.ts`): spots for them found roughly beside the ways, on the world's lattice, away from the
+  // places, the water and the ways' beds; each laid exactly once the land at a metre is in about it, and the land it changes made again.
+  if (net && params.get('caves') !== '0') {
+    const t0 = performance.now();
+    const offWays = (x: number, z: number, by: number) => { for (const ix of wayIxs) { const n = ix.near(x, z); if (n && n.d < ix.way.half + by) return false; } return true; };
+    const dry = (x: number, z: number) => { const c = coverAt(x, z); return c !== COVER.sea && c !== COVER.lake && field.smoothAt(x, z) > 3; };
+    // (Clear of where any place may stand, whose land fills a square of up to a kilometre and a half: a cave under a place's hole would
+    // be cut off by it.)
+    const offPlaces = (x: number, z: number) => W.places.every((q) => Math.hypot(x - q.x, z - q.z) > (q.kind === 'valley' || q.kind === 'coast' ? 1100 : 800));
+    const spots = caveSpots((x, z) => field.smoothAt(x, z), ways, (x, z) => dry(x, z) && offPlaces(x, z) && offWays(x, z, 2.5), Math.max(0, num('caves', 8)));
+    const spotMs = performance.now() - t0;
+    const squareKey = (x: number, z: number) => `${Math.floor((x + grid.hx) / SQUARE.size)},${Math.floor((z + grid.hz) / SQUARE.size)}`;
+    const landIn = (x0: number, z0: number, x1: number, z1: number) => {
+      for (let z = z0; z < z1 + SQUARE.size; z += SQUARE.size) for (let x = x0; x < x1 + SQUARE.size; x += SQUARE.size) if (!squares.has(squareKey(Math.min(x, x1), Math.min(z, z1)))) return false;
+      return true;
+    };
+    caves = new WorldCaves(spots, {
+      scene, colliders, heightAt, landIn, seed: W.plan.seed, cover: worldLook.sward as [number, number, number], lattice: (x, z) => field.smoothAt(x, z),
+      asked: (params.get('dungeon') ?? '').split(',').filter(Boolean),
+      deepsSeed: params.get('deeps') ?? undefined,
+      open: (x, z) => dry(x, z) && !placesBuilt.inside(x, z, 30) && offWays(x, z, 2.5),
+    });
+    caves.onLaid = (_site, b) => remakeAbout(b[0], b[1], b[2], b[3]);
+    caves.onBuilt = () => { light.redraw(); middleDirty = true; };
+    console.log(`caves: ${spots.length} spots found beside the ways in ${spotMs.toFixed(0)} ms`);
+  }
   // A castle's valley's leg, once it is laid out: from where its own road begins (the last point of its `track`, where the player
   // arrives) to the nearest way, laid and graded in the world's worker; and the ground it crosses made again with its bed.
   if (net) {
@@ -523,7 +565,7 @@ async function start(): Promise<void> {
   placesBuilt.player = player;
   player.flySpeed = [40, 160];
   player.fallTo = -1e4;
-  const EYE = 1.68, me = player.position;
+  const EYE = 1.68, me = player.position, caveAhead = new Vector3();
   // ---- getting about (step 4): the world's ink map (`M`), a place clicked on gone to; the plan of the place one is in, in the corner;
   // riding the ways (`R`); and the ferry, the game's boat from a harbour to an island (`R` on the shore at either end).
   const reached = new Set<string>();
@@ -561,6 +603,9 @@ async function start(): Promise<void> {
   let dryX = startAt.x, dryZ = startAt.z;
   player.constrain = (p) => {
     p.x = Math.max(-grid.hx, Math.min(grid.hx, p.x)); p.z = Math.max(-grid.hz, Math.min(grid.hz, p.z));
+    // (In a cave or the deeps, under the land: held there by them, carried by a lift, put back on the ways if fallen; and not lifted
+    // onto the land over them, nor held to the way's corridor or the sea's edge.)
+    if (!player.flying && caves?.hold(p, player.velocity)) return;
     // (Inside a place standing in the world its own ground and walls hold the body, and the way's corridor gives way to the place.)
     // (Its sea stops one as the world's does, at the depth of a knee, where it is open to the sky: off a quay, the body walked out along
     // the harbour's floor. Not in a cave under the sea's level, which has rock over it.)
@@ -576,7 +621,7 @@ async function start(): Promise<void> {
     if (ground < -0.5) { p.x = dryX; p.z = dryZ; } else { dryX = p.x; dryZ = p.z; }
     // (The body's round foot stands at or over the ground on any slope; thirty centimetres under it, it has sunk.)
     const under = heightAt(p.x, p.z);
-    if (p.y < under - 0.3) p.y = under;
+    if (p.y < under - 0.3 && !caves?.under(p.x, p.y, p.z)) p.y = under;
   };
   // The menus: which world (the page made again for it), and which of its places to go to.
   {
@@ -711,8 +756,8 @@ async function start(): Promise<void> {
   };
   (window as unknown as { __walk: unknown }).__walk = {
     stats, wireframe,
-    /** The scene, the eye, the renderer and the places standing (with how many let go of have been collected, `WorldPlaces.collected`), for looking into from the browser's console. */
-    three: { scene, camera, renderer, placesBuilt, WorldPlaces },
+    /** The scene, the eye, the renderer, the places standing (with how many let go of have been collected, `WorldPlaces.collected`), the body and what holds it, for looking into from the browser's console. */
+    three: { scene, camera, renderer, placesBuilt, WorldPlaces, player, colliders },
     /** The world's ferries: each one's ends, harbour first. */
     ferries: () => ((W as unknown as HandedWorld).ways ?? []).filter((x) => x.kind === 'ferry').map((x) => [x.points[0], x.points[x.points.length - 1]]),
     /** The sound: whether it is muted, and whether the browser has let it start. */
@@ -729,6 +774,28 @@ async function start(): Promise<void> {
     route: () => (route ? { s: route.s, length: route.length, off: route.off, arrived: route.arrived, ahead: route.ahead, ready: [...route.ready], squares: route.squaresInReach, from: route.from, to: route.to, way: route.way } : null),
     /** Ground at half a metre near the walker, or not. */
     fine: (on: boolean) => { setFine(on); const box = document.getElementById('fine') as HTMLInputElement | null; if (box) box.checked = on; },
+    /** The caves: each one's spot, whether it has been laid (and how deep it goes), whether built, what its dungeon is, and the cave it is paired with; and each pair's deeps. */
+    caves: () => caves?.report() ?? null,
+    /** The way through the deeps of cave `n`'s pair, from its door to the other's, as points (once built). */
+    deepsWay: (n: number) => caves?.deepsWay(n) ?? null,
+    /** The world's land far and wide (its lattice), as the deeps are laid under it. */
+    lattice: (x: number, z: number) => field.smoothAt(x, z),
+    /** The deeps of cave `n`'s pair themselves (`render/deeps.ts`), once built, for looking into. */
+    deeps: (n: number) => caves?.deepsOf(n) ?? null,
+    /** Goes to cave `n` (from 1): its camp, facing the mouth; or once it is built, inside its gate, before its chest (`tomb`), in a
+     *  room (`room`, its number), at the head of a stair (`stair`), or inside its way out to the deeps (`exit`). */
+    goCave: (n: number, where: 'camp' | 'gate' | 'tomb' | 'room' | 'stair' | 'exit' = 'camp', room = 0) => {
+      const at = caves?.spot(n, where, room);
+      if (!at) return false;
+      if (player.flying) { player.fly(false); touch.flying(false); }
+      colliders.follow(at.x, at.z, landVersion);
+      // (Inside, on the cave's own floor, which is under the land's height there.)
+      const floor = where === 'camp' ? heightAt(at.x, at.z) : (caves!.floorAt(at.x, at.z) ?? heightAt(at.x, at.z));
+      player.place(new Vector3(at.x, floor + EYE, at.z), at.heading + Math.PI, 0);
+      return true;
+    },
+    /** The way from cave `n`'s camp to its chest, as points, once it is built. */
+    caveWay: (n: number) => caves?.wayToChest(n) ?? null,
     /** Goes to a place by its kind and number: `valley1`, `island2`, `mountain3`. */
     to: (spec: string) => { const p = place(spec); teleport(p.x, p.z); },
     /** Puts the walker at `x`, `z`, the eye `y` over the ground there (as tall as one stands, unless given), facing `yaw` and looking `pitch`, flying or not. */
@@ -792,6 +859,18 @@ async function start(): Promise<void> {
     // that the worker that does it, making the world again, does not slow the first squares.)
     if (route && !layingAhead && (now - begun > 20000 || (squares.size >= 6 && pending.size === 0))) { layingAhead = true; route.layOutAhead(placesBuilt); }
     placesBuilt.update(me, now, camera, renderer.getDrawingBufferSize(drawn).y);
+    if (caves) {
+      // (The caves laid, built and let go of; the one the walker is at stepped, its lantern carried a little ahead of the walker.)
+      camera.getWorldDirection(caveAhead).setY(0).normalize();
+      const said = caves.update(me, camera.position, caveAhead, now / 1000, dt).said;
+      if (said) toast(said);
+      // (Shut in under the land, the caves and the deeps drawn alone: nothing of the world above can be seen from there.)
+      buried = caves.buried(camera.position);
+      camera.layers.mask = buried ? 1 << UNDER_LAYER : surfaceLayers;
+      // (Nor the world's air: its haze and its mist, reckoned by how far off a point is and how high, were laid over the deeps as over a
+      // valley, the halls pale and misty from end to end. The deeps have their own haze, over what lies far under the eye.)
+      light.atmosphere.uniforms.uEnabled.value = buried ? 0 : 1;
+    }
     {
       // The sound: out of doors or under a roof; what is underfoot (the sea, a room's floor, a way's earth, grass); the sea heard along the
       // shore, as near as it is (looked for a few times a second); no steps while carried.
@@ -937,7 +1016,8 @@ async function start(): Promise<void> {
     const cards = [...[...lows.values()].flat(), ...[...nears.values(), ...mids.values()].flat().filter((m): m is InstancedMesh => (m as InstancedMesh).isInstancedMesh)];
     cullCards([...cards, ...placesBuilt.cards()], camera.position);
     light.follow(me, groundY, now / 1000, dt);
-    if (light.middle && (Math.hypot(me.x - light.middle.at.x, me.z - light.middle.at.z) > 100 || (middleDirty && now - middleDrawn > 3000))) {
+    // (Not while shut in under the land, where none of it is seen: a million triangles every few seconds as the land about changed.)
+    if (light.middle && !buried && (Math.hypot(me.x - light.middle.at.x, me.z - light.middle.at.z) > 100 || (middleDirty && now - middleDrawn > 3000))) {
       light.drawMiddle(new Vector3(me.x, groundY, me.z));
       middleDirty = false; middleDrawn = now;
     }

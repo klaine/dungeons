@@ -2,6 +2,7 @@ import { Rng } from './rng';
 import { fbmd, HeightField, landDetail, wearByFrost, wearByWater } from './terrain';
 import { Ground, groundsOpen, withGrounds } from './fit';
 import { gradeHeights, Way, WAY, WayIndex, withWay } from './way';
+import { type CaveSite, caveOpen, inCaveHole, nearCave, withCave } from './cave';
 
 /**
  * A place built into the world over a square of its land (`PlaceHole` in `render/placePack.ts`, where it is made): its square's middle,
@@ -176,9 +177,10 @@ export interface Square { i: number; j: number; x0: number; z0: number; heights:
  * are the houses' grounds fitted to the land (`fit.ts`): made on it, levelled or terraced, with their
  * banks, after the wear; each a function of where a point lies alone, so two squares still meet.
  * `ways` are ways' beds (`way.ts`), cut and filled into the land after the wear and before the
- * grounds, alike in every square they pass through.
+ * grounds, alike in every square they pass through. `caves` are the caves in the world's hillsides
+ * (`cave.ts`): each one's camp levelled after the grounds, as one of them.
  */
-export function makeSquare(g: TileGrid, tiles: TileData[], i: number, j: number, seed: number, grounds: Ground[] = [], ways: Way[] = [], holes: Hole[] = []): Square {
+export function makeSquare(g: TileGrid, tiles: TileData[], i: number, j: number, seed: number, grounds: Ground[] = [], ways: Way[] = [], holes: Hole[] = [], caves: CaveSite[] = []): Square {
   const t0 = performance.now();
   const [x0, z0] = squareOrigin(g, i, j), n = SQUARE.n + 2 * APRON;
   const read = tiles.map((t) => { const f = new HeightField(t.x0, t.z0, t.cell, t.nx, t.nz); f.data.set(t.data); return { t, f }; });
@@ -234,6 +236,19 @@ export function makeSquare(g: TileGrid, tiles: TileData[], i: number, j: number,
     const k = jj * SQUARE.n + ii;
     out[k] = withGrounds(grounds, x0 + ii, z0 + jj, out[k]);
   }
+  // The caves' camps levelled; and every point within a few metres of the hole behind a cave's mouth kept in every mesh, as a place's
+  // edge is (below): meshed coarsely, a triangle across the hole's edge, its middle outside, was drawn over the mouth.
+  const nearCaves = caves.filter((c) => nearCave(c, x0 + SQUARE.size / 2, z0 + SQUARE.size / 2, SQUARE.size / 2));
+  if (nearCaves.length) {
+    keep ??= new Float32Array(SQUARE.n * SQUARE.n);
+    for (let jj = 0; jj < SQUARE.n; jj++) for (let ii = 0; ii < SQUARE.n; ii++) {
+      const k = jj * SQUARE.n + ii, x = x0 + ii, z = z0 + jj;
+      for (const c of nearCaves) {
+        out[k] = withCave(c, x, z, out[k]);
+        if (inCaveHole(c, x, z, 3)) keep[k] = EDGE_KEEP;
+      }
+    }
+  }
   // And every point within a few metres of a place's edge, kept in every mesh at whatever distance (`EDGE_KEEP`): the walk page leaves
   // out a triangle whose middle lies well inside a place, and meshed coarsely, a triangle across the edge has its middle inside and its
   // part outside left out with it, a hole in the ground at the place's edge seen from a hundred metres or more.
@@ -281,7 +296,7 @@ export interface FineSquare { x0: number; z0: number; heights: Float32Array; err
  * square meets a square at a metre, the two differ by the tussocks alone, a hand at most, and the
  * skirts hide it.
  */
-export function refineSquare(coarse: Float32Array, i: number, j: number, x0: number, z0: number, seed: number, grounds: Ground[] = []): { quarters: FineSquare[]; ms: number } {
+export function refineSquare(coarse: Float32Array, i: number, j: number, x0: number, z0: number, seed: number, grounds: Ground[] = [], caves: CaveSite[] = []): { quarters: FineSquare[]; ms: number } {
   const t0 = performance.now(), c = SQUARE.n, last = c - 1, n = 2 * last + 1;
   const at = (a: number) => Math.min(last, Math.max(0, a));
   // Catmull-Rom halfway between two points, from the two either side.
@@ -308,7 +323,11 @@ export function refineSquare(coarse: Float32Array, i: number, j: number, x0: num
     const worn = Math.max(shaped[k] - FINE_CUT, Math.min(shaped[k] + FINE_FILL, f.data[k]));
     const added = shaped[k] - drawn[k] + (worn - shaped[k]) * smooth(edge / FINE_FADE);
     // (The houses' grounds are in the square already, levelled; none of this is laid on them, and it eases in beyond.)
-    f.data[k] = drawn[k] + added * (grounds.length ? groundsOpen(grounds, x0 + ii * FINE.cell, z0 + jj * FINE.cell) : 1);
+    // (Nor on a cave's camp, levelled.)
+    const x = x0 + ii * FINE.cell, z = z0 + jj * FINE.cell;
+    let open = grounds.length ? groundsOpen(grounds, x, z) : 1;
+    for (const c of caves) open = Math.min(open, caveOpen(c, x, z));
+    f.data[k] = drawn[k] + added * open;
   }
   const quarters: FineSquare[] = [];
   for (let q = 0; q < 4; q++) {
