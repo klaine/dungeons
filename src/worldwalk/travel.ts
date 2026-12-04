@@ -6,6 +6,7 @@ import type { WorldPlace } from '../core/world';
 import type { SiteFrame } from '../core/worldLand';
 import { drawInkWorld, inkFrame, WorldMap } from '../maps/inkWorld';
 import { drawPlan, placeAt } from '../maps/plan';
+import { type DeepsPlanOf, drawDeepsPlan, drawDungeonPlan, type DungeonPlanOf } from '../maps/underPlan';
 import { layBoat } from '../render/coast';
 import { Kit } from '../render/geom/kit';
 import { intoSite } from '../render/placePack';
@@ -67,8 +68,11 @@ export class WalkMap {
     if (show) document.exitPointerLock?.();
   }
 
-  /** The ways walked (in red-brown, a path dotted), the places standing and reached, and the walker, while it is open (a few times a second). */
-  update(now: number, me: Vector3, yaw: number, ways: Way[], standing: string[]): void {
+  /**
+   * The ways walked (in red-brown, a path dotted), the places standing and reached, the caves (their mouths, red once visited) and the
+   * deeps walked (dotted, under the land), and the walker, while it is open (a few times a second).
+   */
+  update(now: number, me: Vector3, yaw: number, ways: Way[], standing: string[], under?: { caves: { x: number; z: number; visited: boolean; opened: boolean }[]; deeps: [number, number][][] }): void {
     if (!this.open || !this.base || now - this.drawnAt < 250) return;
     this.drawnAt = now;
     const c = this.over, k = inkFrame(this.world.plan, MAP_PIXELS), u = MAP_PIXELS / 2400;
@@ -83,6 +87,20 @@ export class WalkMap {
       g.strokeStyle = '#8a3a22'; g.lineWidth = (w.half > 1 ? 3.2 : 2) * u; g.setLineDash(w.half > 1 ? [] : [7 * u, 5 * u]); g.stroke();
     }
     g.setLineDash([]);
+    // The deeps walked, a dotted line under the land between their caves; and each cave's mouth, an arch, red once visited.
+    for (const line of under?.deeps ?? []) {
+      g.beginPath();
+      line.forEach(([x, z], i) => (i ? g.lineTo(k.X(x), k.Z(z)) : g.moveTo(k.X(x), k.Z(z))));
+      g.strokeStyle = '#2b241c'; g.lineWidth = 2.2 * u; g.setLineDash([2 * u, 5 * u]); g.stroke();
+    }
+    g.setLineDash([]);
+    for (const c of under?.caves ?? []) {
+      const a = k.X(c.x), b = k.Z(c.z), r = 7 * u;
+      g.beginPath(); g.moveTo(a - r, b + r * 0.6); g.lineTo(a - r, b); g.arc(a, b, r, Math.PI, 0); g.lineTo(a + r, b + r * 0.6); g.closePath();
+      g.fillStyle = c.visited ? '#a5432a' : '#2b241c'; g.fill();
+      g.lineWidth = 1.5 * u; g.strokeStyle = 'rgba(241, 234, 219, 0.9)'; g.stroke();
+      if (c.opened) { g.beginPath(); g.arc(a, b - r * 1.6, r * 0.35, 0, Math.PI * 2); g.fillStyle = '#c89b2e'; g.fill(); }
+    }
     const reached = this.o.reached();
     for (const q of this.o.places) {
       const spec = `${q.kind}${q.n}`, a = k.X(q.x), b = k.Z(q.z), on = standing.includes(spec);
@@ -127,14 +145,23 @@ export class PlacePlan {
     document.body.appendChild(this.canvas);
   }
 
-  /** Drawn a few times a second while one is in a place; hidden out of every place. */
-  update(now: number, at: PlanOf | null, me: Vector3, yaw: number): void {
-    if (!at) { this.canvas.hidden = true; return; }
+  /**
+   * Drawn a few times a second while one is in a place, or under the land (`under`: in a cave's dungeon or its camp, the dungeon's
+   * plan; in the deeps, theirs); hidden elsewhere.
+   */
+  update(now: number, at: PlanOf | null, me: Vector3, yaw: number, under?: { dungeon: DungeonPlanOf } | { deeps: DeepsPlanOf } | null): void {
+    if (!at && !under) { this.canvas.hidden = true; return; }
     this.canvas.hidden = false;
     if (now - this.drawnAt < 200) return;
     this.drawnAt = now;
-    const f = at.frame, [x, z] = intoSite(f, me.x, me.z), y = me.y - (f.base - f.floor), here = placeAt(at.site, x, z, y);
     const big = this.canvas.classList.contains('big');
+    if (under) {
+      if ('dungeon' in under) drawDungeonPlan(this.canvas, under.dungeon, big ? 760 : 380);
+      else drawDeepsPlan(this.canvas, under.deeps, big ? 760 : 380);
+      return;
+    }
+    if (!at) return;
+    const f = at.frame, [x, z] = intoSite(f, me.x, me.z), y = me.y - (f.base - f.floor), here = placeAt(at.site, x, z, y);
     drawPlan(this.canvas, at.site, {
       player: { x, z, yaw: yaw + f.turn }, labels: big,
       visited: at.game?.visited, shut: at.game?.shut, items: at.game?.items, levers: at.game?.levers,

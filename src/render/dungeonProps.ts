@@ -614,6 +614,10 @@ const modelOf = (k: PropKind) => (made[k] ??= MODELS[k]());
 /** The props laid in one place: each kind's placings, and drawn, one instanced shape to each kind and stuff. */
 export class Props {
   private readonly laid = new Map<PropKind, Matrix4[]>();
+  /** How far a prop of kind `k`, scaled, would be in the way, without laying it: to ask first whether it may stand somewhere. */
+  reach(k: PropKind, scale: number | [number, number, number] = 1): number {
+    return modelOf(k).r * (typeof scale === 'number' ? scale : Math.max(scale[0], scale[2]));
+  }
   /** A prop of kind `k` laid with its foot at `at`, turned `yaw` about the upright, scaled; gives back how far it is in the way. */
   put(k: PropKind, at: Vector3, yaw = 0, scale: number | [number, number, number] = 1): number {
     const s = typeof scale === 'number' ? new Vector3(scale, scale, scale) : new Vector3(...scale);

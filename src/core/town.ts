@@ -418,16 +418,18 @@ function makeLand(t: Town, floor: number, house: Rect): HeightField {
     });
   }
   for (const s of t.shacks) if (!s.stilts) each({ x0: s.x - s.w, x1: s.x + s.w, z0: s.z - s.w, z1: s.z + s.w }, 3, (k, x, z) => ease(k, s.y, 1 - smooth((Math.hypot(x - s.x, z - s.z) - Math.max(s.w, s.d) * 0.6) / 2)));
-  // The storehouses' quays: the ground behind the line made up to its top, and before it dug out to the water.
+  // The storehouses' quays: the ground behind the line made up to its top, and before it dug out to the water. (Not beyond the line's
+  // ends: there the side of its last stretch that the sea is on says nothing of where the water is, and the dig reached in under a
+  // house of the town six metres from the wharf's end and left it standing in the sea.)
   for (const w of t.wharves) {
     each(boxOf(w.line), 14, (k, x, z) => {
-      let best = Infinity, sea2 = false;
+      let best = Infinity, sea2 = false, past = false;
       for (let i = 0; i + 1 < w.line.length; i++) {
-        const [ax, az] = w.line[i], [bx, bz] = w.line[i + 1], dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1, f = Math.min(1, Math.max(0, ((x - ax) * dx + (z - az) * dz) / l2));
+        const [ax, az] = w.line[i], [bx, bz] = w.line[i + 1], dx = bx - ax, dz = bz - az, l2 = dx * dx + dz * dz || 1, along = ((x - ax) * dx + (z - az) * dz) / l2, f = Math.min(1, Math.max(0, along));
         const d = Math.hypot(x - ax - dx * f, z - az - dz * f);
-        if (d < best) { best = d; sea2 = dx * (z - az) - dz * (x - ax) > 0; }
+        if (d < best) { best = d; sea2 = dx * (z - az) - dz * (x - ax) > 0; past = (i === 0 && along < 0) || (i + 2 === w.line.length && along > 1); }
       }
-      if (sea2 && best > 0.2 && best < 9) M.data[k] = Math.min(M.data[k], t.sea - 1.8);
+      if (sea2 && !past && best > 0.2 && best < 9) M.data[k] = Math.min(M.data[k], t.sea - 1.8);
       else if (!sea2 && best < 4) ease(k, w.y, 1 - smooth((best - 2.5) / 1.5));
     });
   }
@@ -1829,7 +1831,18 @@ export function layOutTown(site: Site, meadow: Place, doorX: number, rng: Rng, w
         if ((mid[0] - p[0]) * nx + (mid[1] - p[1]) * nz < 0) { nx = -nx; nz = -nz; }
         return [[p[0] + nx * h, p[1] + nz * h], [dx, dz]];
       };
-      const inner = inward(a, d, hw(side, 'u', i)), outer = inward(b, c, hw(side, 'u', i + 1)), front = inward(a, b, hw(side, 'v', j)), back = inward(d, c, hw(side, 'v', j + 1));
+      const inner = inward(a, d, hw(side, 'u', i)), outer = inward(b, c, hw(side, 'u', i + 1)), back = inward(d, c, hw(side, 'v', j + 1));
+      let front = inward(a, b, hw(side, 'v', j));
+      // (On the front row, a block whose front runs out from within the quay's length towards a shore that stands further out is drawn
+      // back, keeping its slant, until it is clear of the waterfront to the quay's end. Its front went straight from the waterfront's
+      // back to the shore beyond, across the waterfront's end, and a classical house stood in the street.)
+      if (j === 0) {
+        const reach = side < 0 ? qx - t.quay.x0 : t.quay.x1 - qx, c0 = cross(...inner, ...front), c1 = cross(...outer, ...front);
+        if (c0 && c1 && side * (c0[0] - qx) < reach) {
+          const u0 = side * (c0[0] - qx), u1 = side * (c1[0] - qx), f = (Math.min(reach, u1) - u0) / (u1 - u0 || 1), over = c0[1] + (c1[1] - c0[1]) * f - (qz - apron);
+          if (over > 0.01) front = [[front[0][0], front[0][1] - over], front[1]];
+        }
+      }
       const pts = [cross(...inner, ...front), cross(...outer, ...front), cross(...outer, ...back), cross(...inner, ...back)];
       if (pts.some((q0) => !q0)) return null;
       const [p0, p1, p2, p3] = pts as [number, number][];

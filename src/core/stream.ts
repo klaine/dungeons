@@ -123,6 +123,12 @@ export function squareCount(g: TileGrid): [number, number] {
   return [Math.ceil((2 * g.hx) / SQUARE.size), Math.ceil((2 * g.hz) / SQUARE.size)];
 }
 
+/** Whether a point lies within the squares, `by` metres in from their edge: past it the land is the world's lattice alone, and nothing is levelled or cut into it. */
+export function insideSquares(g: TileGrid, x: number, z: number, by = 0): boolean {
+  const [nx, nz] = squareCount(g);
+  return x >= -g.hx + by && z >= -g.hz + by && x <= -g.hx + nx * SQUARE.size - by && z <= -g.hz + nz * SQUARE.size - by;
+}
+
 /** The tiles a square's land is read from (with its apron): every tile whose lattice covers any of it. */
 export function tilesFor(g: TileGrid, i: number, j: number): [number, number][] {
   const [x0, z0] = squareOrigin(g, i, j), out: [number, number][] = [];

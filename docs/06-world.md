@@ -1115,10 +1115,50 @@ the rest, 691 metres, through cave 9's door into its dungeon. In the console: `_
 `__walk.deeps(n)`, `__walk.deepsWay(n)`, `__walk.goCave(n, 'exit')`, `__walk.lattice(x, z)`; `?deeps=<seed>` lays every pair's deeps
 from that seed instead.
 
-*Not done.* No tool checks caves or the deeps without a browser (their drawing paints its pictures on canvases); building the deeps
-takes about a second on the page's own thread, which the walker feels as a stall; the frame has not been timed at a cave; the foes
-and the loot are horsemountain's still; the caves and the deeps are on no map; every dungeon so far lies at the least depth, its
-tunnel some fifteen metres long, the hills beside the ways rising well over it.
+*Checked without a browser* (stage 0 of document 7, 4 December 2026). `npx tsx tools/caves.ts <world> [most]` makes a world and its
+squares at a metre about each cave spot as the walk page does (their pictures are not painted where there is no canvas), and drives
+the page's own `WorldCaves` frame by frame with the game's body standing where a walker would: each cave laid on the land at a metre
+and built, each pair's deeps planned and made; the body walked from the camp in at the mouth, down the tunnel and through the dungeon
+to the chest, which must open, and through each pair's deeps from one dungeon's way out to the other's, on the deeps' floor. It
+reports where the body stopped and any frame the caves held longer than a tenth of a second, with what was done in it (`DEBUG=1`
+before it says what the body ran into, and draws the dungeon's lattice about it). The way to the chest is now found on a grid of a
+quarter of a metre over the dungeon's floors, round what stands in the rooms (`Cave.wayToChest`, which `__walk.caveWay(n)` uses too);
+from square to square by their middles, it ran into the furniture. On `w0`, `w1`, `w2` and `w3` every cave was walked to its opened
+chest (six, six, eight and four caves) and every pair's deeps walked through (six). What it found, all mended:
+
+- A shrine's altar, a library's or a guardroom's tables, or the last room's furniture could stand across a doorway or before the
+  chest, so that the body could not get by. Each room's floor is now a grid of a fifth of a metre of where a body fits (`RoomFloor` in
+  `src/render/cave.ts`), and a piece is laid only if every opening of the room, and the spot before the chest, stay joined with it
+  standing; an altar is set against whichever wall leaves them so. What stands on a table is laid only with its table, a crate stacked
+  only on its crate; the random draws are made in the same order whether a piece is laid or not, so nothing else in the dungeon moves.
+- In the deeps, a mine cart could fill a narrow way: carts are laid only where the way is a metre and three quarters broad there and
+  either side. A hall's statues and the rest of a chamber's set pieces could stand on the way: they are kept off it by their own reach
+  (`DungeonProps.reach`).
+- With two caves within building distance of the walker only the first was attended to, and the other's deeps never came: the cave
+  attended to is the one the walker is in, else the nearest built.
+- A cave spot found past the edge of the squares at a metre never had its land, and so no camp and no hole: spots are kept 150 metres
+  inside them (`insideSquares`).
+
+*Made over frames.* The deeps were built in one go, about a second on the page's thread, felt as a stall. Document 7 had them built in
+a worker; that would want their meshes and pictures made away from the page and sent across, so they are made a step at a time instead
+(`Deeps.steps`, as `meshSiteSteps` makes a place), some four milliseconds a frame (`MAKING`), and hurried only when the walker is in the
+cave within fifteen metres of its way out to them (`HURRY`; hurried wherever in the cave, one frame took 385 milliseconds). And no
+frame lays a cave, plans deeps and builds besides: one long piece of work to a frame. The longest frames left, measured by
+`tools/caves.ts`: building a cave, 100 to 230 milliseconds; laying one, 100 to 150; planning deeps, 80 to 125; the deeps' heaviest
+single steps, laying their vaults some 75, their furniture 65 and what is strewn about 50. These are left for document 7's stage 2.
+
+*On the maps.* The world's ink map (`M` on the walk page) draws each cave by its mouth (or its spot, until it is laid), as an arch, red
+once it has been visited and with a gold mark once its chest is opened; and the deeps once walked, as a dotted line between their caves.
+The plan in the corner draws the dungeon's plan in a cave and at its camp, and the deeps' in the deeps, with the walker on it
+(`src/maps/underPlan.ts`, from `Cave.planOf` and `Deeps.planOf`).
+
+*Timed* (`__walk.time()`, frames drawn back to back, on `w2` at cave 8, *The Hoard of the Mountain Witch*, at 1228 by 921 with
+WebGPU, in a pane that was not shown and with two checks running beside it, so roughly): at the camp, 33 milliseconds a frame (the
+worst 62), as the walk page takes at a place's door; in the dungeon before the chest, 9 (the worst 18), where only the caves' layer is
+drawn.
+
+*Not done.* The foes and the loot are horsemountain's still; every dungeon so far lies at the least depth, its tunnel some fifteen
+metres long, the hills beside the ways rising well over it.
 
 ## A ski run in winter
 

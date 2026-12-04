@@ -15,6 +15,7 @@ import { attribute, float, frontFacing, lights, mix, mx_fractal_noise_float, nor
 import { Rng, valueNoise2 } from '../core/rng';
 import { cavernGround, cavernPool, cavernWall, type DeepsPlan, emptyPlan, intoSpace, LIFT, type Piece, type PieceKind } from '../core/deeps';
 import { CaveMaterial, DARK, paintsOf, Shape, STUFF_LOOK, STUFF_PAINT, TORCH_LIGHT, TORCH_REACH } from './cave';
+import type { DeepsPlanOf } from '../maps/underPlan';
 import { type PropKind, Props, type Stuff } from './dungeonProps';
 
 /** How far up a table's (or a desk's, a bench's) top is, for what is laid on it. */
@@ -224,7 +225,8 @@ export class Deeps {
   private readonly flicker = uniform(1);
   /** Light added to every point of the stone, evenly, for a script looking at the geometry without its shadows (`__deeps.bright.value`); none as played. */
   readonly bright = uniform(0);
-  private readonly flames: InstancedMesh;
+  /** The flames, made at the end of `steps`. */
+  private flames!: InstancedMesh;
   private readonly flameAt: Vector3[] = [];
   private readonly grid = new Map<string, number[]>();
   private readonly kindAt: PieceKind[];
@@ -282,14 +284,36 @@ export class Deeps {
     this.group.name = 'deeps';
     // (Where each flame burns, first: the stone is lit by them as it is laid.)
     for (const t of P.torches) this.flameAt.push(new Vector3(t.x, t.y + (t.kind === 'brazier' ? 0.25 : 0), t.z));
+  }
 
+  /** The deeps laid, lit and made into what is drawn, all at once. */
+  static made(plan: DeepsPlan, shared: { lantern: PointLight; fire: PointLight }): Deeps {
+    const d = new Deeps(plan, shared);
+    for (const _ of d.steps());
+    return d;
+  }
+
+  /**
+   * The deeps made, a little at a time: their stone laid, the light worked into it, and all of it made into what is drawn. Each yield is
+   * a moment's work (a piece laid, a hundred and twenty-eight of the stone's points lit, a kind of thing made), so that whoever makes them
+   * can stop when a frame's share of time is spent and go on in the next. Lighting the stone is nine tenths of the work, a second and a
+   * half on the walk page's own thread: done at once, it stopped the walker that long as it came near a pair of caves. Nothing of them is
+   * to be drawn, walked or asked until the steps have run to their end.
+   */
+  *steps(): Generator<void, void, void> {
     const rock = new Shape(), floors = new Shape(), walls = new Shape(), backs = new Shape();
-    this.layVaults(rock, floors, backs);
-    this.layDecks(floors, walls);
-    this.laySpaces(rock, floors, backs);
-    this.layPosts(walls, rock);
-    this.planDressing();
-    for (const s of [rock, floors, walls]) this.bake(s);
+    this.layVaults(rock, floors, backs); yield;
+    this.layDecks(floors, walls); yield;
+    this.laySpaces(rock, floors, backs); yield;
+    this.layPosts(walls, rock); yield;
+    this.planDressing(); yield;
+    for (const s of [rock, floors, walls]) yield* this.bake(s);
+    yield* this.meshes(rock, floors, walls, backs);
+  }
+
+  /** What `steps` laid and lit, made into what is drawn: the stone's meshes, and the pools, lifts, chests, dressing and flames. */
+  private *meshes(rock: Shape, floors: Shape, walls: Shape, backs: Shape): Generator<void, void, void> {
+    const P = this.plan;
     const T = paintsOf();
     /**
      * Stone of two paints, each point of it as much of the second as it was laid (`aMix`): rock, and masonry or flagstones; lit by the
@@ -299,7 +323,7 @@ export class Deeps {
     const stone = (a: { map: N; normal: N }, b: { map: N; normal: N }, roughness: number, backed = false, both = false, inRock = false) => {
       // (`both`: drawn from either side, not dark behind: a floor, whose quads fold over one another on the inside of a bend, the folded
       // ones facing down and, drawn from one side only, gone: black wedges cut into the floor there.)
-      const m = new CaveMaterial({ roughness, metalness: 0, side: backed || both ? DoubleSide : undefined });
+      const m = new CaveMaterial({ roughness, metalness: 0, ...(backed || both ? { side: DoubleSide } : {}) });
       const k = attribute('aMix', 'float') as N, albedo = mix(texture(a.map, uv()).rgb as N, texture(b.map, uv()).rgb as N, k);
       const dark = vec3(0.035, 0.031, 0.028);
       m.colorNode = (inRock ? dark : backed ? select(frontFacing, albedo, dark) : albedo) as N;
@@ -324,13 +348,12 @@ export class Deeps {
         mesh.receiveShadow = true;
         this.group.add(mesh);
       }
+      yield;
     }
-    this.layPools();
-    this.layLifts();
-    this.layChests();
-    this.layDressing();
-    this.layFurniture();
-    this.layAir();
+    this.layPools(); this.layLifts(); this.layChests(); yield;
+    this.layDressing(); yield;
+    this.layFurniture(); yield;
+    this.layAir(); yield;
     // The torches' and braziers' flames, each a tongue of fire turned to the eye; a brazier's bowl, and a torch's stick.
     const flamePaint = new MeshBasicNodeMaterial({ map: T.flame, transparent: true, depthWrite: false, blending: AdditiveBlending, side: DoubleSide });
     flamePaint.colorNode = (texture(T.flame, uv()).rgb as N).mul(vec3(2.2, 1.6, 1.1));
@@ -1146,7 +1169,7 @@ export class Deeps {
     for (const q of P.pieces) {
       const recipe = q.kind === 'hall' ? ([['statue', 2, 'end'], ['banner', 3, 'wall'], ['tapestry', 1, 'wall'], ['standingTorch', 2, 'wall'], ['brokenColumn', 1, 'free']] as [PropKind, number, 'wall' | 'end' | 'free'][]) : RECIPES[q.name];
       if (!recipe) continue;
-      const r = R.fork(`room ${q.s0}`);
+      const r = R.fork(`room ${q.s0}`), clear = this.clearIn(q, taken);
       for (const [kind, n, where] of recipe) for (let i = 0, tries = 0; i < n && tries < 24; tries++) {
         // (Along a wall, a little in from it; at its far end; or anywhere in it but its middle line, where one walks through.)
         const k = where === 'end' ? q.s1 - 2 - r.int(0, 1) : r.int(q.s0 + 2, Math.max(q.s0 + 2, q.s1 - 3));
@@ -1158,6 +1181,10 @@ export class Deeps {
         const big = ['table', 'desk', 'altar', 'bookcase', 'workbench', 'alchemyTable', 'throne', 'well', 'scaffold', 'mineCart', 'tombSlab', 'sarcophagus', 'rug', 'tent', 'ribcage'].includes(kind) ? 0.9
           : ['skull', 'coins', 'scroll', 'bones', 'cobweb', 'pickaxe', 'gemPile', 'moss', 'lantern', 'books'].includes(kind) ? 0.15 : 0.45;
         if (!free(x, z, big)) continue;
+        // (What stands in the way kept off the way through the room, as the rest of its dressing is: two statues at the narrow end of a
+        // hall the way goes on through, either side of its middle, shut it.)
+        const stands = props.reach(kind, kind === 'statue' ? 1.15 : 1);
+        if (stands > 0.2 && !clear(x, z, Math.max(big, stands * 0.85))) continue;
         // (Facing into the room: from a wall toward its middle; at its end, back along it.)
         const face = where === 'end' ? Math.atan2(-dx, -dz) : where === 'wall' ? Math.atan2(-lx * side, -lz * side) : r.range(0, Math.PI * 2);
         const at = new Vector3(x, P.floor[k] + (kind === 'cobweb' ? 2.2 : 0), z), reach = props.put(kind, at, face, kind === 'statue' ? 1.15 : 1);
@@ -1186,19 +1213,14 @@ export class Deeps {
   }
 
   /**
-   * A room filled as one lived in, worked in or left would be, past the few pieces its recipe names (asked: "for the rooms to not feel
-   * so empty"): about each table stools or benches and on it what was being done there; barrels and crates two and three together,
-   * crates stacked; the rest of its walls lined with its own goods, by its size; litter about its floor; cobwebs in its corners. Out of
-   * the way through it and of any way leading off it, as the recipe's pieces are.
+   * Where something of breadth `rr` may stand in room `q` without standing in the way (`dressRoom`, and what its recipe lays): out of
+   * what is `taken`, off the way through it, out of the first metres of other ways that come into it and of the doorways at its ends.
    */
-  private dressRoom(props: Props, q: Piece, r: Rng, laid: { kind: PropKind; x: number; z: number; y: number; face: number; where: 'wall' | 'end' | 'free'; k: number }[], taken: { x: number; z: number; r: number }[]) {
-    const P = this.plan, line = this.lineOf[q.s0], hall = q.kind === 'hall';
-    const theme = { ...DRESS_ANY, ...(hall ? DRESS_HALL : (DRESS[q.name] ?? {})) };
+  private clearIn(q: Piece, taken: { x: number; z: number; r: number }[]): (x: number, z: number, rr: number) => boolean {
     // (Where other ways come into it or leave it, kept clear: their first few metres, wherever they are about the room.)
-    const k0 = q.s0, k1 = Math.min(q.s1, P.pts.length) - 1, [cx, cz] = P.pts[Math.floor((k0 + k1) / 2)], span = k1 - k0 + 12;
+    const P = this.plan, line = this.lineOf[q.s0], k0 = q.s0, k1 = Math.min(q.s1, P.pts.length) - 1, [cx, cz] = P.pts[Math.floor((k0 + k1) / 2)], span = k1 - k0 + 12;
     const doors: [number, number][] = [];
     P.pts.forEach(([x, z], j) => { if (this.lineOf[j] !== line && Math.hypot(x - cx, z - cz) < span && Math.abs(P.floor[j] - P.floor[k0]) < 3) doors.push([x, z]); });
-    
     // (And the doorways at its ends, as wide as the way that comes in there.)
     // (A strip as wide as that way, a metre or so deep into the room; none where the room is the way's end.)
     const ends: { x: number; z: number; dx: number; dz: number; half: number }[] = [];
@@ -1212,7 +1234,18 @@ export class Deeps {
       }
       return false;
     };
-    const clear = (x: number, z: number, rr: number) => (rr <= 0.2 || !onPath(x, z, rr)) && taken.every((t) => Math.hypot(t.x - x, t.z - z) > t.r + rr) && doors.every(([dx, dz]) => Math.hypot(dx - x, dz - z) > 2.2 + rr) && ends.every((e) => { const a = (x - e.x) * e.dx + (z - e.z) * e.dz, l = -(x - e.x) * e.dz + (z - e.z) * e.dx; return Math.abs(a) > 1.2 + rr || Math.abs(l) > e.half + 0.3 + rr; });
+    return (x: number, z: number, rr: number) => (rr <= 0.2 || !onPath(x, z, rr)) && taken.every((t) => Math.hypot(t.x - x, t.z - z) > t.r + rr) && doors.every(([dx, dz]) => Math.hypot(dx - x, dz - z) > 2.2 + rr) && ends.every((e) => { const a = (x - e.x) * e.dx + (z - e.z) * e.dz, l = -(x - e.x) * e.dz + (z - e.z) * e.dx; return Math.abs(a) > 1.2 + rr || Math.abs(l) > e.half + 0.3 + rr; });
+  }
+  /**
+   * A room filled as one lived in, worked in or left would be, past the few pieces its recipe names (asked: "for the rooms to not feel
+   * so empty"): about each table stools or benches and on it what was being done there; barrels and crates two and three together,
+   * crates stacked; the rest of its walls lined with its own goods, by its size; litter about its floor; cobwebs in its corners. Out of
+   * the way through it and of any way leading off it, as the recipe's pieces are.
+   */
+  private dressRoom(props: Props, q: Piece, r: Rng, laid: { kind: PropKind; x: number; z: number; y: number; face: number; where: 'wall' | 'end' | 'free'; k: number }[], taken: { x: number; z: number; r: number }[]) {
+    const P = this.plan, line = this.lineOf[q.s0], hall = q.kind === 'hall';
+    const theme = { ...DRESS_ANY, ...(hall ? DRESS_HALL : (DRESS[q.name] ?? {})) };
+    const k0 = q.s0, k1 = Math.min(q.s1, P.pts.length) - 1, clear = this.clearIn(q, taken);
     const put = (kind: PropKind, x: number, y: number, z: number, face: number, rr: number, o: { scale?: number; block?: boolean; free?: boolean } = {}) => {
       if (o.free !== false && !clear(x, z, rr)) return false;
       const reach = props.put(kind, new Vector3(x, y, z), face, o.scale ?? 1);
@@ -1362,7 +1395,8 @@ export class Deeps {
       // Old workings.
       if (piece && this.propped.has(piece.s0) && this.cuts[1][k] > 0.6) {
         if (k - lastRail >= 2 && this.joined(k)) { lastRail = k; props.put('rails', new Vector3(px, y, pz), yaw); }
-        if (r.chance(0.03)) lay('mineCart', px, y, pz, yaw, 0.75);
+        // (A cart stands on the rails down the middle of the way: only where the way is broad enough here and either side to walk past it.)
+        if (r.chance(0.03) && Math.min(walk, P.walk[Math.max(0, k - 1)], P.walk[Math.min(P.pts.length - 1, k + 1)]) >= 1.75) lay('mineCart', px, y, pz, yaw, 0.75);
         if (r.chance(0.05)) lay('orePile', px + lx * wall, y, pz + lz * wall, r.range(0, 6), 0.45, false);
         if (r.chance(0.03)) lay('pickaxe', px + lx * wall * 0.8, y, pz + lz * wall * 0.8, r.range(0, 6), 0.15, false);
         if (r.chance(0.025)) lay('lantern', px + lx * wall * 0.9, y, pz + lz * wall * 0.9, 0, 0.15, false);
@@ -1515,9 +1549,13 @@ export class Deeps {
     }
     return into;
   }
-  private bake(s: Shape) {
+  /** The light worked into each point of a shape, yielding every hundred and twenty-eight points (`steps`). */
+  private *bake(s: Shape): Generator<void, void, void> {
     const p = new Vector3(), n = new Vector3(), c = new Color();
-    for (let i = 0; i < s.count; i++) { p.fromArray(s.pos, i * 3); n.fromArray(s.nor, i * 3); this.lightAt(p, n, c); s.light[i * 3] = c.r; s.light[i * 3 + 1] = c.g; s.light[i * 3 + 2] = c.b; }
+    for (let i = 0; i < s.count; i++) {
+      p.fromArray(s.pos, i * 3); n.fromArray(s.nor, i * 3); this.lightAt(p, n, c); s.light[i * 3] = c.r; s.light[i * 3 + 1] = c.g; s.light[i * 3 + 2] = c.b;
+      if ((i & 127) === 127) yield;
+    }
   }
 
   // ------------------------------------------------------------------------------------------------------------------- walking them
@@ -1674,6 +1712,14 @@ export class Deeps {
   see(s: number, far = 24) {
     // (Along the lines either way, and as far into a side way leaving near: its mouth seen, as it is passed.)
     for (const k of this.around(s, far)) this.seen[k] = 1;
+  }
+  /** What their plan in the corner is drawn from (`drawDeepsPlan`), with the walker at `x`, `z` facing `yaw`. */
+  planOf(x: number, z: number, yaw: number): DeepsPlanOf {
+    return {
+      pts: this.plan.pts, links: this.links, kind: this.mapKind, seen: this.seen, doors: this.doors.map((d) => d.s),
+      chests: this.chests.filter((c) => this.seen[this.nearS(c.at.x, c.at.z, c.at.y)]).map((c) => ({ x: c.at.x, z: c.at.z, opened: c.opened })),
+      walker: { x, z, yaw },
+    };
   }
 
   /** The piece at `s` along the line, and its name (none for a passage between). */

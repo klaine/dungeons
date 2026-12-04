@@ -1,9 +1,9 @@
 # Checks in a browser
 
 These drive the real program in a headless browser, with the player's own body, and report what
-happened. They need Playwright with Chromium (`npm install --no-save playwright` and
-`npx playwright install chromium`), and the development server running on port 5173
-(`npx vite --port 5173 --strictPort`).
+happened. They need Playwright with Chromium: Playwright is a development dependency (`npm install` brings it, kept to 1.64.x
+so that the browser it fetches stays the one the checks were run with), and Chromium is fetched once with
+`npx playwright install chromium`. And the development server running on port 5173 (`npx vite --port 5173 --strictPort`).
 
 | Script | What it does |
 |---|---|

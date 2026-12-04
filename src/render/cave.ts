@@ -21,6 +21,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Rng, valueNoise2 } from '../core/rng';
 import { CAVE, type CaveSite, dungeonOf, floorAt, type HeightAt, HOLE_HALF, MOUND_HALF, sitePoint, siteLocal } from '../core/cave';
 import { DROP, DUNGEON, type Layout, WAYS } from '../core/dungeon';
+import type { DungeonPlanOf } from '../maps/underPlan';
 import { type PropKind, Props, type Stuff } from './dungeonProps';
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
@@ -146,6 +147,12 @@ let paints: { wall: Paint; floor: Paint; rock: Paint; earth: Paint; wood: Paint;
 /** The pictures everything here is painted with, made once (when the first cave is made) and kept for every cave after. */
 export const paintsOf = () => {
   if (paints) return paints;
+  // (Without a page, as when a tool walks the caves in Node (`tools/caves.ts`), there is nothing to paint on and nothing is drawn:
+  // blank pictures, so that the rest is made as on the page.)
+  if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+    const blank = (): Paint => ({ map: new Texture(), normal: new Texture() });
+    return (paints = { wall: blank(), floor: blank(), rock: blank(), earth: blank(), wood: blank(), bark: blank(), flame: new Texture(), puff: new Texture() });
+  }
   const rng = new Rng('dungeon paints');
   paints = {
     wall: masonry(512, 5, 0.13, 0.3, [0.52, 0.49, 0.45], rng.fork('wall')),
@@ -228,6 +235,65 @@ export class Shape {
 interface Torch { at: Vector3; facing: Vector3; kind: 'wall' | 'post' | 'candle' | 'brazier'; power: number }
 /** Something in the way of one on foot, round, in the cave's own frame (across, along). */
 interface Post { lat: number; t: number; r: number; horse?: boolean }
+
+/** How far the body must keep from rock and from what stands about: its own half-breadth and a little over. */
+const BODY = 0.3;
+/**
+ * A room's floor as the body can walk it, on a grid of a fifth of a metre (`Cave.floorOf`): each point free where the body keeps clear
+ * of the rock about the room and of every post stood in it (a post's six-sided stone reaches a sixth past its radius at its corners).
+ * Its ways in, and the spots it is to keep (where the chest is opened from), are to stay joined to one another as they were.
+ */
+class RoomFloor {
+  static readonly G = 0.2;
+  private readonly goals: number[] = [];
+  /** The part of the floor each goal was in when it was kept (the goal it was reached from first), or -1. */
+  private base: number[] = [];
+  constructor(private readonly x0: number, private readonly t0: number, private readonly nx: number, private readonly nt: number, private readonly free: Uint8Array) {}
+  cellOf(x: number, t: number): number {
+    const i = Math.floor((x - this.x0) / RoomFloor.G), j = Math.floor((t - this.t0) / RoomFloor.G);
+    return i >= 0 && j >= 0 && i < this.nx && j < this.nt ? j * this.nx + i : -1;
+  }
+  private carve(free: Uint8Array, p: Post) {
+    const G = RoomFloor.G, R = p.r * 1.16 + BODY, i0 = Math.max(0, Math.floor((p.lat - R - this.x0) / G)), i1 = Math.min(this.nx - 1, Math.floor((p.lat + R - this.x0) / G));
+    const j0 = Math.max(0, Math.floor((p.t - R - this.t0) / G)), j1 = Math.min(this.nt - 1, Math.floor((p.t + R - this.t0) / G));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) if (Math.hypot(this.x0 + (i + 0.5) * G - p.lat, this.t0 + (j + 0.5) * G - p.t) < R) free[j * this.nx + i] = 0;
+  }
+  /** Which part of the floor each of `cells` is in, on the floor `free`: the first of them it is joined to, or -1 where it is not free. */
+  private parts(free: Uint8Array, cells: number[]): number[] {
+    const label = new Int32Array(this.nx * this.nt).fill(-1), queue: number[] = [];
+    for (const g of cells) {
+      if (!free[g] || label[g] >= 0) continue;
+      label[g] = g; queue.length = 0; queue.push(g);
+      for (let q = 0; q < queue.length; q++) {
+        const k = queue[q], i = k % this.nx, j = (k / this.nx) | 0;
+        for (const m of [i > 0 ? k - 1 : -1, i < this.nx - 1 ? k + 1 : -1, j > 0 ? k - this.nx : -1, j < this.nt - 1 ? k + this.nx : -1]) if (m >= 0 && free[m] && label[m] < 0) { label[m] = g; queue.push(m); }
+      }
+    }
+    return cells.map((g) => label[g]);
+  }
+  /** A post stood: the floor about it no longer free. */
+  add(p: Post): void { this.carve(this.free, p); }
+  /** A spot to be kept within reach of the ways in, if it is in the room and free. */
+  keep(x: number, t: number): void {
+    const k = this.cellOf(x, t);
+    if (k < 0 || !this.free[k]) return;
+    this.goals.push(k);
+    this.base = this.parts(this.free, this.goals);
+  }
+  /** Whether `posts` stood would leave every way in and kept spot joined to those it was joined to, and the spots `also` (those in the room) joined to the first. */
+  fits(posts: Post[], also: [number, number][] = []): boolean {
+    const free = this.free.slice();
+    for (const p of posts) this.carve(free, p);
+    const extra = also.map(([x, t]) => this.cellOf(x, t)).filter((k) => k >= 0), now = this.parts(free, [...this.goals, ...extra]);
+    for (let i = 0; i < this.goals.length; i++) {
+      if (this.base[i] < 0) continue;
+      const j = this.base.indexOf(this.base[i]);
+      if (now[i] < 0 || now[i] !== now[j]) return false;
+    }
+    for (let e = 0; e < extra.length; e++) if (now[this.goals.length + e] < 0 || (this.goals.length && now[this.goals.length + e] !== now[0])) return false;
+    return true;
+  }
+}
 
 /** The tunnel's cross-section `phi` of the way round (0 to pi) from the foot of its right wall over its crown to the foot of its left. */
 const arch = (phi: number): [number, number] => [-CAVE.hw * Math.cos(phi), CAVE.tall * Math.pow(Math.sin(phi), 0.5)];
@@ -653,6 +719,27 @@ export class Cave {
       }
     }
   }
+  /**
+   * Room `ri`'s floor as the body can walk it (`RoomFloor`), with what stands in it already (its doorways' jambs, a hall's pillars), and
+   * its ways in kept: half a metre in from the middle of each side of its squares that opens onto a corridor, the tunnel from the gate, or
+   * the way out to the deeps.
+   */
+  private floorOf(ri: number): RoomFloor {
+    const room = this.layout.rooms[ri], half = DUNGEON.cell / 2, G = RoomFloor.G, x0 = this.latOf(room.c0) - half, t0 = this.tOf(room.r0) - half;
+    const nx = Math.round((room.w * DUNGEON.cell) / G), nt = Math.round((room.h * DUNGEON.cell) / G), free = new Uint8Array(nx * nt);
+    for (let j = 0; j < nt; j++) for (let i = 0; i < nx; i++) {
+      const x = x0 + (i + 0.5) * G, t = t0 + (j + 0.5) * G;
+      free[j * nx + i] = this.openAt(x - BODY, t) && this.openAt(x + BODY, t) && this.openAt(x, t - BODY) && this.openAt(x, t + BODY) ? 1 : 0;
+    }
+    const floor = new RoomFloor(x0, t0, nx, nt, free), ex = this.layout.exit;
+    for (const p of this.posts) floor.add(p);
+    for (let j = room.r0; j < room.r0 + room.h; j++) for (let i = room.c0; i < room.c0 + room.w; i++) for (const [dc, dr] of WAYS) {
+      const a = i + dc, b = j + dr, inside = a >= room.c0 && a < room.c0 + room.w && b >= room.r0 && b < room.r0 + room.h;
+      const gate = i === this.layout.entry && j === 0 && dr === -1, exit = !!ex && ex.c === i && ex.r === j && ex.dc === dc && ex.dr === dr;
+      if (!inside && (this.open(a, b) || gate || exit)) floor.keep(this.latOf(i) + dc * (half - 0.5), this.tOf(j) + dr * (half - 0.5));
+    }
+    return floor;
+  }
   /** A block of stone about `mid`, `w` broad along `side` (level), `h` high, `d` deep: its four sides, its top and its foot. */
   private block(s: Shape, mid: Vector3, side: Vector3, w: number, h: number, d: number) {
     const go = new Vector3(side.z, 0, -side.x), up = new Vector3(0, h, 0), foot = mid.clone().addScaledVector(UP, -h / 2);
@@ -831,11 +918,27 @@ export class Cave {
   private layThings(): Mesh {
     const P = paintsOf(), rng = this.rng.fork('things'), deep = this.site.deep, half = DUNGEON.cell / 2, props = new Props();
     const at = (x: number, y: number, t: number) => new Vector3(x, y, t);
-    /** A prop laid with its foot at (x, y, t), turned `turn`; in the way of one walking as far as it reaches, unless `free`. */
-    const put = (k: PropKind, x: number, y: number, t: number, turn = 0, scale: number | [number, number, number] = 1, free = false) => {
-      const r = props.put(k, at(x, y, t), turn, scale);
-      if (r > 0 && !free) this.posts.push({ lat: x, t, r });
+    /** The floor of the room being furnished, as the body can walk it (`floorOf`); none in the corridors. */
+    let here: RoomFloor | null = null;
+    /** Posts stood where they leave the ways through the room open (`RoomFloor.fits`); false, and none stood, where they would not. */
+    const stand = (posts: Post[], also: [number, number][] = []): boolean => {
+      if (here && !here.fits(posts, also)) return false;
+      for (const p of posts) { this.posts.push(p); here?.add(p); }
+      return true;
     };
+    /**
+     * A prop laid with its foot at (x, y, t), turned `turn`; in the way of one walking as far as it reaches, unless `free`. Not laid where
+     * it would stand in the way between the room's doorways (a shrine's altar stood against its back wall, where the doorway down a stair
+     * was, shut it): gives back whether it was.
+     */
+    const put = (k: PropKind, x: number, y: number, t: number, turn = 0, scale: number | [number, number, number] = 1, free = false): boolean => {
+      const r = props.reach(k, scale);
+      if (r > 0 && !free && !stand([{ lat: x, t, r }])) return false;
+      props.put(k, at(x, y, t), turn, scale);
+      return true;
+    };
+    /** Not laid, for what stands on something that was not (books on a table): its arguments still worked out, so that the choices drawn for them are drawn, and every later one is drawn as it was. */
+    const none = (..._: unknown[]) => false;
     const onFloor = (x: number, t: number, f: number) => this.openAt(x, t) && Math.abs(this.floorIn(x, t) - f) < 0.01;
     /** `n` small things of kind `k` strewn about (`x`, `t`), `r` either way, on the floor `f` (not in the way). */
     const strew = (k: PropKind, x: number, t: number, n: number, r: number, f: number, scale: () => number = () => 1) => {
@@ -862,15 +965,25 @@ export class Cave {
       const cx = (x0 + x1) / 2, ct = (t0 + t1) / 2, small = Math.min(x1 - x0, t1 - t0) / 2, [dc, dr] = into(ri), roof = y + DUNGEON.room;
       // (Its corners, those with wall on both sides, clear of the ways in; its walls; the side across from the way in, a little in from it.)
       const corners = ([[x0, t0, 1, 1], [x1, t0, -1, 1], [x0, t1, 1, -1], [x1, t1, -1, -1]] as const).filter(([x, t, sx, st]) => !this.openAt(x - sx * 0.5, t + st * 1) && !this.openAt(x + sx * 1, t - st * 0.5));
-      const sides = walls_(x0, t0, x1, t1), back = (inset: number) => [cx + dc * ((x1 - x0) / 2 - inset), ct + dr * ((t1 - t0) / 2 - inset)] as [number, number];
+      const sides = walls_(x0, t0, x1, t1), back = (inset: number, [wc, wr]: [number, number] = [dc, dr]) => [cx + wc * ((x1 - x0) / 2 - inset), ct + wr * ((t1 - t0) / 2 - inset)] as [number, number];
       const toward = Math.atan2(-dc, -dr), side = new Vector3(-dr, 0, dc);
+      const fl = (here = this.floorOf(ri));
+      /**
+       * The room's side to set its great piece against: across from the way in, as it was, unless what would stand there (`posts`) shuts
+       * a way through the room (a doorway in that wall), or leaves the spots `also` out of reach; then either side of it, then the side of
+       * the way in. None where no side will do.
+       */
+      const sideFor = (posts: (w: [number, number]) => Post[], also: (w: [number, number]) => [number, number][] = () => []): [number, number] | null => {
+        for (const w of [[dc, dr], [-dr, dc], [dr, -dc], [-dc, -dr]] as [number, number][]) if (fl.fits(posts(w), also(w))) return w;
+        return null;
+      };
       const cobwebs = (n: number) => { for (const [x, t, sx, st] of corners.slice(0, n)) put('cobweb', x + sx * 0.3, roof - 0.35, t + st * 0.3, Math.atan2(sx, st) + Math.PI, 1, true); };
       switch (room.kind) {
         case 'store':
           for (const [x, t, sx, st] of corners.slice(0, 3)) for (let i = 0; i < 4; i++) {
             const px = x + sx * (0.5 + (i % 2) * 0.8), pt = t + st * (0.5 + (i >> 1) * 0.8), pick = rng.next();
             if (pick < 0.4) put('barrel', px, y, pt, rng.range(0, 6.3));
-            else if (pick < 0.8) { put('crate', px, y, pt, rng.range(-0.3, 0.3)); if (rng.chance(0.4)) put('crate', px, y + 0.7, pt, rng.range(-0.6, 0.6), 0.8, true); }
+            else if (pick < 0.8) { const laid = put('crate', px, y, pt, rng.range(-0.3, 0.3)); if (rng.chance(0.4)) (laid ? put : none)('crate', px, y + 0.7, pt, rng.range(-0.6, 0.6), 0.8, true); }
             else put('sack', px, y, pt, rng.range(0, 6.3));
           }
           strew('rubble', cx, ct, 3, small - 0.6, f);
@@ -880,8 +993,7 @@ export class Cave {
           const along = room.w >= room.h, n = Math.max(1, Math.min(3, Math.floor((along ? room.w : room.h) * 0.8)));
           for (let i = 0; i < n; i++) {
             const k = (i + 0.5) / n, px = along ? x0 + (x1 - x0) * k : cx, pt = along ? ct : t0 + (t1 - t0) * k, turn = along ? 0 : Math.PI / 2;
-            put('sarcophagus', px, y, pt, turn, 1, true);
-            for (const s of [-0.6, 0.6]) this.posts.push({ lat: px + (along ? 0 : s), t: pt + (along ? s : 0), r: 0.6 });
+            if (stand([-0.6, 0.6].map((s) => ({ lat: px + (along ? 0 : s), t: pt + (along ? s : 0), r: 0.6 })))) put('sarcophagus', px, y, pt, turn, 1, true);
           }
           for (const [x, t, sx, st] of corners.slice(0, 2)) put('urn', x + sx * 0.45, y, t + st * 0.45, rng.range(0, 6.3));
           if (rng.chance(0.5)) strew('skeleton', cx, ct, 1, small - 1.2, f);
@@ -894,20 +1006,23 @@ export class Cave {
           // (Along every wall, a heap: skulls in rows over bones.)
           for (const w of sides) for (const s of [-1.05, -0.35, 0.35, 1.05]) {
             const [x, t, n] = w, along = new Vector3(-n.z, 0, n.x), px = x + n.x * 0.3 + along.x * s, pt = t + n.z * 0.3 + along.z * s;
-            put('bones', px, y, pt, facing(n) + rng.range(-0.3, 0.3), 1, true);
-            put('skull', px, y + 0.08, pt, facing(n) + rng.range(-0.4, 0.4), 1, true);
-            if (rng.chance(0.6)) put('skull', px + n.x * 0.05, y + 0.27, pt + n.z * 0.05, facing(n) + rng.range(-0.4, 0.4), 1, true);
-            this.posts.push({ lat: px, t: pt, r: 0.3 });
+            const lay = stand([{ lat: px, t: pt, r: 0.3 }]) ? put : none;
+            lay('bones', px, y, pt, facing(n) + rng.range(-0.3, 0.3), 1, true);
+            lay('skull', px, y + 0.08, pt, facing(n) + rng.range(-0.4, 0.4), 1, true);
+            if (rng.chance(0.6)) lay('skull', px + n.x * 0.05, y + 0.27, pt + n.z * 0.05, facing(n) + rng.range(-0.4, 0.4), 1, true);
           }
           strew('skeleton', cx, ct, 1, small - 1.4, f);
           strew('bones', cx, ct, 4, small - 0.8, f);
           cobwebs(4);
           break;
         case 'shrine': {
-          const [ax, at_] = back(0.9);
-          put('altar', ax, y, at_, toward);
-          for (let i = 0; i < 4; i++) put('candlestick', ax + side.x * (i - 1.5) * 0.4, y + 0.98, at_ + side.z * (i - 1.5) * 0.4, 0, 1, true);
-          for (const s of [-1, 1]) put('candelabrum', ax + side.x * s * 1.5, y, at_ + side.z * s * 1.5 - dr * 0.2, toward);
+          const w = sideFor((w) => { const [ax, at_] = back(0.9, w); return [{ lat: ax, t: at_, r: props.reach('altar') }]; });
+          if (w) {
+            const [ax, at_] = back(0.9, w), toward = Math.atan2(-w[0], -w[1]), side = new Vector3(-w[1], 0, w[0]);
+            put('altar', ax, y, at_, toward);
+            for (let i = 0; i < 4; i++) put('candlestick', ax + side.x * (i - 1.5) * 0.4, y + 0.98, at_ + side.z * (i - 1.5) * 0.4, 0, 1, true);
+            for (const s of [-1, 1]) put('candelabrum', ax + side.x * s * 1.5, y, at_ + side.z * s * 1.5 - w[1] * 0.2, toward);
+          }
           if (corners.length) { const [x, t, sx, st] = corners[0]; put('statue', x + sx * 0.9, y, t + st * 0.9, Math.atan2(sx, st)); }
           strew('rubble', cx, ct, 2, small - 0.8, f);
           break;
@@ -915,10 +1030,10 @@ export class Cave {
         case 'library':
           for (const w of sides.filter(bare)) onWall('bookcase', w, y, 0.22);
           if (small >= 2.5) {
-            put('table', cx, y, ct, rng.range(-0.15, 0.15));
-            put('books', cx - 0.4, y + 0.82, ct + 0.1, rng.range(0, 6.3), 1, true);
-            put('scroll', cx + 0.2, y + 0.82, ct - 0.1, rng.range(0, 6.3), 1, true);
-            put('candlestick', cx + 0.6, y + 0.82, ct + 0.2, 0, 1, true);
+            const on = put('table', cx, y, ct, rng.range(-0.15, 0.15)) ? put : none;
+            on('books', cx - 0.4, y + 0.82, ct + 0.1, rng.range(0, 6.3), 1, true);
+            on('scroll', cx + 0.2, y + 0.82, ct - 0.1, rng.range(0, 6.3), 1, true);
+            on('candlestick', cx + 0.6, y + 0.82, ct + 0.2, 0, 1, true);
             for (const s of [-1, 1]) put('stool', cx + s * 0.4, y, ct + s * 0.75, rng.range(0, 6.3));
           }
           strew('books', cx, ct, 2, small - 1, f);
@@ -934,8 +1049,7 @@ export class Cave {
           break;
         }
         case 'guard':
-          put('table', cx, y, ct, rng.range(-0.2, 0.2));
-          put('candlestick', cx + 0.5, y + 0.82, ct, 0, 1, true);
+          (put('table', cx, y, ct, rng.range(-0.2, 0.2)) ? put : none)('candlestick', cx + 0.5, y + 0.82, ct, 0, 1, true);
           for (const s of [-1, 1]) put('stool', cx + s * 1.25, y, ct + rng.range(-0.3, 0.3), rng.range(0, 6.3));
           if (sides.length) onWall('weaponRack', sides[0], y, 0.2);
           for (const [x, t, sx, st] of corners.slice(0, 1)) for (let i = 0; i < 2; i++) put(i ? 'barrel' : 'crate', x + sx * (0.5 + i * 0.85), y, t + st * 0.5, rng.range(-0.3, 0.3));
@@ -956,48 +1070,60 @@ export class Cave {
           for (const [x, t, sx, st] of corners.slice(0, 2)) put(theme === 'tomb' || theme === 'temple' ? 'urn' : 'barrel', x + sx * 0.45, y, t + st * 0.45, rng.range(0, 6.3));
           break;
         default: {
-          // The last room: across from the way in, what it is for; and the chest before it.
-          const [bx, bt] = back(room.kind === 'hoard' || room.kind === 'warden' ? 1.2 : 1.6);
-          let ahead = 2.9;
-          if (room.kind === 'tomb' || room.kind === 'sanctum') {
-            put('dais', bx, y, bt, toward, room.kind === 'tomb' ? 1 : [1, 1, 0.8], true);
-            if (room.kind === 'tomb') put('sarcophagus', bx, y + 0.34, bt, toward, 1.2, true);
+          // The last room: across from the way in, what it is for; and the chest before it. Against another side where that one would
+          // shut a way through the room or keep the chest from being come to (`sideFor`); the chest alone where no side has room for
+          // both; and where none has room even for it, as it was.
+          const great = room.kind === 'tomb' || room.kind === 'sanctum', inset = great ? 1.6 : 1.2, ahead = great ? 2.9 : room.kind === 'warden' ? 1.9 : 1.4;
+          const pieces = (w: [number, number], whole: boolean): Post[] => {
+            const [bx, bt] = back(inset, w), out: Post[] = [{ lat: bx - w[0] * ahead, t: bt - w[1] * ahead, r: 0.72 }];
+            if (whole && great) for (const s of [-1.1, 0, 1.1]) out.push({ lat: bx + w[0] * s, t: bt + w[1] * s, r: 1.3 });
+            if (whole && room.kind === 'warden') out.push({ lat: bx, t: bt, r: props.reach('desk') });
+            return out;
+          };
+          // (Where the chest is opened from: a step before it, and the spot a script walks to first, `spot('tomb')`.)
+          const before = (w: [number, number]): [number, number][] => { const [bx, bt] = back(inset, w); return [1.3, 2.4].map((d) => [bx - w[0] * (ahead + d), bt - w[1] * (ahead + d)]); };
+          const both = sideFor((w) => pieces(w, true), before), whole = !!both, w = both ?? sideFor((w) => pieces(w, false), before) ?? [dc, dr];
+          const [wc, wr] = w, [bx, bt] = back(inset, w), toward = Math.atan2(-wc, -wr), side = new Vector3(-wr, 0, wc), lay = whole ? put : none;
+          // (The chest and the great piece first, so that nothing laid after stands between them and the way in.)
+          const cx2 = bx - wc * ahead, ct2 = bt - wr * ahead;
+          this.chest.at.copy(this.toLand(cx2, y, ct2));
+          this.chestTurn = Math.atan2(wc, wr);
+          for (const p of pieces(w, whole)) { this.posts.push(p); fl.add(p); }
+          for (const [x, t] of before(w)) fl.keep(x, t);
+          if (great) {
+            lay('dais', bx, y, bt, toward, room.kind === 'tomb' ? 1 : [1, 1, 0.8], true);
+            if (room.kind === 'tomb') lay('sarcophagus', bx, y + 0.34, bt, toward, 1.2, true);
             else {
-              put('altar', bx, y + 0.34, bt, toward, 1, true);
-              for (let i = 0; i < 5; i++) put('candlestick', bx + side.x * (i - 2) * 0.35, y + 1.32, bt + side.z * (i - 2) * 0.35, 0, 1, true);
-              for (const w of sides.filter(bare).filter(([x, t]) => Math.hypot(x - bx, t - bt) < 2.5)) onWall('banner', w, y, 0.02, true);
+              lay('altar', bx, y + 0.34, bt, toward, 1, true);
+              for (let i = 0; i < 5; i++) lay('candlestick', bx + side.x * (i - 2) * 0.35, y + 1.32, bt + side.z * (i - 2) * 0.35, 0, 1, true);
+              for (const s of sides.filter(bare).filter(([x, t]) => Math.hypot(x - bx, t - bt) < 2.5)) lay('banner', s[0] + s[2].x * 0.02, y, s[1] + s[2].z * 0.02, facing(s[2]), 1, true);
             }
-            for (const s of [-1.1, 0, 1.1]) this.posts.push({ lat: bx + dc * s, t: bt + dr * s, r: 1.3 });
-            if ((dc ? t1 - t0 : x1 - x0) >= 6) for (const s of [-1, 1]) put('statue', bx + side.x * s * 2.2, y, bt + side.z * s * 2.2, toward);
-            for (const s of [-1, 1]) put('brazier', bx - dc * 2.6 + side.x * s * 1.7, y, bt - dr * 2.6 + side.z * s * 1.7, 0);
+            if ((wc ? t1 - t0 : x1 - x0) >= 6) for (const s of [-1, 1]) lay('statue', bx + side.x * s * 2.2, y, bt + side.z * s * 2.2, toward);
+            for (const s of [-1, 1]) lay('brazier', bx - wc * 2.6 + side.x * s * 1.7, y, bt - wr * 2.6 + side.z * s * 1.7, 0);
             for (const [x, t, sx, st] of corners.slice(0, 2)) put('urn', x + sx * 0.45, y, t + st * 0.45, rng.range(0, 6.3));
           } else if (room.kind === 'warden') {
-            put('desk', bx, y, bt, toward);
-            put('stool', bx + dc * 0.9, y, bt + dr * 0.9, 0);
-            put('candlestick', bx + side.x * 0.6, y + 0.84, bt + side.z * 0.6, 0, 1, true);
-            put('books', bx - side.x * 0.5, y + 0.84, bt - side.z * 0.5, rng.range(0, 6.3), 1, true);
+            // (The desk's post stood with the chest's.)
+            lay('desk', bx, y, bt, toward, 1, true);
+            lay('stool', bx + wc * 0.9, y, bt + wr * 0.9, 0);
+            lay('candlestick', bx + side.x * 0.6, y + 0.84, bt + side.z * 0.6, 0, 1, true);
+            lay('books', bx - side.x * 0.5, y + 0.84, bt - side.z * 0.5, rng.range(0, 6.3), 1, true);
             for (const w of sides.filter((_, i) => i % 3 === 1)) onWall('shackles', w, y, 0.02, true);
             for (const [x, t, sx, st] of corners.slice(0, 2)) put('barrel', x + sx * 0.55, y, t + st * 0.55, 0);
-            ahead = 1.9;
           } else {
             for (const [x, t, sx, st] of corners) put('goldHeap', x + sx * 0.8, y, t + st * 0.8, rng.range(0, 6.3), rng.range(0.8, 1.2));
             for (const [x, t, sx, st] of corners.slice(0, 2)) put('crate', x + sx * 0.5 + (sx > 0 ? 1.3 : -1.3), y, t + st * 0.5, rng.range(-0.3, 0.3));
-            ahead = 1.4;
           }
-          const cx2 = bx - dc * ahead, ct2 = bt - dr * ahead;
-          this.chest.at.copy(this.toLand(cx2, y, ct2));
-          this.chestTurn = Math.atan2(dc, dr);
-          this.posts.push({ lat: cx2, t: ct2, r: 0.72 });
           for (let i = 0; i < (room.kind === 'hoard' ? 14 : 7); i++) {
             const a = rng.range(0, 6.3), d = 0.75 + rng.range(0, room.kind === 'hoard' ? 1.5 : 1.0) ** 2, px = cx2 + Math.sin(a) * d, pt = ct2 + Math.cos(a) * d;
             if (onFloor(px, pt, f) && Math.hypot(px - bx, pt - bt) > 1.4) put('coins', px, y, pt, rng.range(0, 6.3), 1, true);
           }
-          strew('skeleton', cx - dc * 1.5, ct - dr * 1.5, room.kind === 'hoard' ? 0 : 1, 1, f);
+          strew('skeleton', cx - wc * 1.5, ct - wr * 1.5, room.kind === 'hoard' ? 0 : 1, 1, f);
           strew('bones', cx, ct, 4, small - 0.6, f);
           cobwebs(2);
         }
       }
     });
+    here = null;
     // (Here and there in the corridors, rubble fallen from the roof.)
     for (let r = 0; r < this.layout.rows; r++) for (let c = 0; c < this.layout.cols; c++) {
       const k = r * this.layout.cols + c;
@@ -1132,6 +1258,19 @@ export class Cave {
 
   /** The dungeon's name, and what kind of place it is (as One Page Dungeon names its own). */
   get title(): { name: string; about: string } { return { name: this.layout.name, about: this.layout.about }; }
+  /**
+   * What its plan in the corner is drawn from (`drawDungeonPlan`): its lattice, what of it has been seen, its chest, and where on the
+   * lattice the walker at `x`, `z` stands and which way it faces, `yaw` (columns across the lattice, rows in from the gate).
+   */
+  planOf(x: number, z: number, yaw: number): DungeonPlanOf {
+    const S = this.site, L = this.layout, onLattice = (px: number, pz: number) => { const [t, lat] = siteLocal(S, px, pz); return { c: lat / DUNGEON.cell + L.cols / 2, r: (t - S.length) / DUNGEON.cell }; };
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    return {
+      layout: L, seen: this.seen, name: L.name,
+      walker: { ...onLattice(x, z), dc: fx * S.az - fz * S.ax, dr: fx * S.ax + fz * S.az },
+      chest: { ...onLattice(this.chest.at.x, this.chest.at.z), opened: this.chest.opened },
+    };
+  }
   /** The room a point of the land is in, if it is in one: which, and what is said of it. */
   roomAt(x: number, z: number): { i: number; note: string; kind: string } | null {
     const [t, lat] = siteLocal(this.site, x, z), k = t > this.site.length ? this.cellAt(lat, t) : null;
@@ -1253,28 +1392,73 @@ export class Cave {
   dispose(): void { this.fogMap.dispose(); }
   /**
    * The way from the camp to the chest, as points in the world (for a script to walk the body along, and to check that it gets there):
-   * out of the camp to the mouth, down the tunnel to the gate, then from square to square of the dungeon by the corridors, the doorways
-   * and the stairs, the fewest squares there are, to the square before the chest.
+   * out of the camp to the mouth, down the tunnel to the gate; then across the dungeon on a grid a quarter of a metre across, round the
+   * rock and whatever stands in it (kept off by more than the body's breadth where it can be, by its breadth where it cannot), by the
+   * fewest steps the grid has through its corridors, doorways and stairs, pulled straight, to a step before the chest. (From square middle
+   * to square middle it walked into what stood in the middle of a room, a sarcophagus.) None past the gate where the grid has no way.
    */
   wayToChest(): { x: number; z: number }[] {
-    const L = this.layout, out: { x: number; z: number }[] = [];
+    const out: { x: number; z: number }[] = [];
     const at = (t: number, lat: number) => out.push(sitePoint(this.site, t, lat));
     at(-CAVE.campR + 1, 0); at(-1, 0); at(this.site.length - 1, 0);
-    const [cl, , ct] = this.localOf(this.chest.at), goal = this.cellAt(cl, ct);
-    if (!goal) return out;
-    const from = new Int32Array(L.cols * L.rows).fill(-1), start = L.entry, end = goal[1] * L.cols + goal[0], queue = [start];
-    from[start] = start;
-    for (let q = 0; q < queue.length && from[end] < 0; q++) {
-      const k = queue[q], c = k % L.cols, r = (k / L.cols) | 0;
-      for (const [dc, dr] of WAYS) { const i = c + dc, j = r + dr; if (!this.open(i, j) || from[j * L.cols + i] >= 0) continue; from[j * L.cols + i] = k; queue.push(j * L.cols + i); }
+    const L = this.layout, half = DUNGEON.cell / 2, G = 0.25, x0 = this.latOf(0) - half, t0 = this.site.length;
+    const nx = Math.round((L.cols * DUNGEON.cell) / G), nt = Math.round((L.rows * DUNGEON.cell) / G), n = nx * nt;
+    const xOf = (k: number) => x0 + ((k % nx) + 0.5) * G, tOf = (k: number) => t0 + (((k / nx) | 0) + 0.5) * G;
+    const cellOf = (x: number, t: number) => { const i = Math.floor((x - x0) / G), j = Math.floor((t - t0) / G); return i >= 0 && j >= 0 && i < nx && j < nt ? j * nx + i : -1; };
+    const [cl, , ct] = this.localOf(this.chest.at), turn = this.chestTurn, goal = [cl - 1.3 * Math.sin(turn), ct - 1.3 * Math.cos(turn)] as const;
+    for (const keep of [0.45, BODY]) {
+      // (Free where the body, kept `keep` off them, clears the rock and every post; a step between neighbours no higher than a stair's.)
+      const free = new Uint8Array(n), floor = new Float32Array(n);
+      for (let k = 0; k < n; k++) {
+        const x = xOf(k), t = tOf(k);
+        if (!this.openAt(x, t) || !this.passAt(x - keep, t) || !this.passAt(x + keep, t) || !this.passAt(x, t - keep) || !this.passAt(x, t + keep)) continue;
+        floor[k] = this.floorIn(x, t); free[k] = 1;
+      }
+      for (const p of this.posts) {
+        const R = p.r * 1.16 + keep;
+        for (let t = p.t - R; t <= p.t + R; t += G) for (let x = p.lat - R; x <= p.lat + R; x += G) { const k = cellOf(x, t); if (k >= 0 && Math.hypot(xOf(k) - p.lat, tOf(k) - p.t) < R) free[k] = 0; }
+      }
+      const step = (k: number, m: number) => free[m] && Math.abs(floor[m] - floor[k]) < 0.35;
+      // (From the gate's middle, half a metre in; to the free point nearest the spot before the chest, within a metre and a half of the
+      // chest, near enough to open it.)
+      const start = cellOf(0, t0 + 0.5);
+      let end = -1;
+      for (let dj = -8, best = Infinity; dj <= 8; dj++) for (let di = -8; di <= 8; di++) {
+        const x = goal[0] + di * G, t = goal[1] + dj * G, k = cellOf(x, t), e = Math.hypot(di, dj);
+        if (k >= 0 && free[k] && e < best && Math.hypot(x - cl, t - ct) < 1.5) { best = e; end = k; }
+      }
+      if (start < 0 || !free[start] || end < 0) continue;
+      const from = new Int32Array(n).fill(-1), queue = [start];
+      from[start] = start;
+      for (let q = 0; q < queue.length && from[end] < 0; q++) {
+        const k = queue[q], i = k % nx, j = (k / nx) | 0;
+        for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+          const a = i + di, b = j + dj, m = b * nx + a;
+          if ((!di && !dj) || a < 0 || b < 0 || a >= nx || b >= nt || from[m] >= 0 || !step(k, m)) continue;
+          // (Across a corner only where both squares beside it are free.)
+          if (di && dj && (!step(k, j * nx + a) || !step(k, b * nx + i))) continue;
+          from[m] = k; queue.push(m);
+        }
+      }
+      if (from[end] < 0) continue;
+      const path: number[] = [];
+      for (let k = end; k !== start; k = from[k]) path.push(k);
+      path.push(start); path.reverse();
+      // (Pulled straight: from each point kept, on to the furthest of the path in a clear straight line from it.)
+      const clear = (k: number, m: number) => {
+        const x = xOf(k), t = tOf(k), d = Math.hypot(xOf(m) - x, tOf(m) - t), s = Math.max(1, Math.ceil(d / (G / 2)));
+        let last = k;
+        for (let i = 1; i <= s; i++) { const c = cellOf(x + ((xOf(m) - x) * i) / s, t + ((tOf(m) - t) * i) / s); if (c < 0 || (c !== last && !step(last, c))) return false; last = c; }
+        return true;
+      };
+      for (let i = 0; i < path.length - 1; ) {
+        let j = path.length - 1;
+        while (j > i + 1 && !clear(path[i], path[j])) j--;
+        at(tOf(path[j]), xOf(path[j]));
+        i = j;
+      }
+      return out;
     }
-    const cells: number[] = [];
-    for (let k = end; from[k] >= 0 && k !== start; k = from[k]) cells.push(k);
-    cells.push(start);
-    for (const k of cells.reverse()) at(this.tOf((k / L.cols) | 0), this.latOf(k % L.cols));
-    // (Before it, then up to it, near enough to open it.)
-    const front = this.spot('tomb'), k = 1.1 / 2.4;
-    out.push({ x: front.x, z: front.z }, { x: front.x + (this.chest.at.x - front.x) * k, z: front.z + (this.chest.at.z - front.z) * k });
     return out;
   }
   /** The chest opened: its lid thrown back, its gold shining. */

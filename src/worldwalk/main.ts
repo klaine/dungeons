@@ -4,7 +4,7 @@ import { QUALITY, qualityChosen, textureRoom } from '../render/air';
 import { Hour, Site, SKIES } from '../core/site';
 import { trackField, Way, WAY_REACH, WayIndex } from '../core/way';
 import { siteFrame, toWorld } from '../core/worldLand';
-import { FINE, FineSquare, holeAt, SQUARE, squareCount, squareOrigin, TileData, TileGrid, tilesFor, wayThroughHoles } from '../core/stream';
+import { FINE, FineSquare, holeAt, insideSquares, SQUARE, squareCount, squareOrigin, TileData, TileGrid, tilesFor, wayThroughHoles } from '../core/stream';
 import { HeightField } from '../core/terrain';
 import { COVER, WORLD_SIZE, WorldPlace } from '../core/world';
 import { MeshBuilder } from '../render/geom/meshBuilder';
@@ -498,7 +498,9 @@ async function start(): Promise<void> {
     // (Clear of where any place may stand, whose land fills a square of up to a kilometre and a half: a cave under a place's hole would
     // be cut off by it.)
     const offPlaces = (x: number, z: number) => W.places.every((q) => Math.hypot(x - q.x, z - q.z) > (q.kind === 'valley' || q.kind === 'coast' ? 1100 : 800));
-    const spots = caveSpots((x, z) => field.smoothAt(x, z), ways, (x, z) => dry(x, z) && offPlaces(x, z) && offWays(x, z, 2.5), Math.max(0, num('caves', 8)));
+    // (And well inside the squares at a metre: one found past their edge, beside a way that ran to it, had no camp levelled before its
+    // mouth nor hole cut behind it, and could not be walked into.)
+    const spots = caveSpots((x, z) => field.smoothAt(x, z), ways, (x, z) => dry(x, z) && offPlaces(x, z) && offWays(x, z, 2.5) && insideSquares(grid, x, z, 150), Math.max(0, num('caves', 8)));
     const spotMs = performance.now() - t0;
     const squareKey = (x: number, z: number) => `${Math.floor((x + grid.hx) / SQUARE.size)},${Math.floor((z + grid.hz) / SQUARE.size)}`;
     const landIn = (x0: number, z0: number, x1: number, z1: number) => {
@@ -892,8 +894,8 @@ async function start(): Promise<void> {
       const at = placesBuilt.here(me.x, me.z);
       if (at) reached.add(at.spec);
       const g = at?.game;
-      plan.update(now, at ? { site: at.site, frame: at.frame, ...(g ? { game: { visited: g.visited, shut: new Set(g.doors.filter((d) => !d.open).map((d) => d.desc.way)), items: g.things.filter((k) => !k.taken).map((k) => k.item), levers: g.levers.filter((l) => !l.thrown).map((l) => l.lever) } } : {}) } : null, me, player.yaw);
-      walkMap?.update(now, me, player.yaw, ways, placesBuilt.looks().map((l) => l.spec));
+      plan.update(now, at ? { site: at.site, frame: at.frame, ...(g ? { game: { visited: g.visited, shut: new Set(g.doors.filter((d) => !d.open).map((d) => d.desc.way)), items: g.things.filter((k) => !k.taken).map((k) => k.item), levers: g.levers.filter((l) => !l.thrown).map((l) => l.lever) } } : {}) } : null, me, player.yaw, caves?.planAt(me, player.yaw));
+      walkMap?.update(now, me, player.yaw, ways, placesBuilt.looks().map((l) => l.spec), caves?.marks());
     }
     nearEyeUniforms.uNearEye.value.set(camera.position.x, camera.position.z, NEAR_FAR, NEAR_BAND);
     easeLook(now);

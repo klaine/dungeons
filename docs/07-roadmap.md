@@ -38,15 +38,17 @@ What holds it back:
 
 ## The order, and why
 
-Make the world the one game first, and light enough to be that; then give the walker a reason to cross it; then bring in the people
-and the horse that are already made; deepen the places and look for wonder after. Each stage leaves the game, the world's pages and
-the labs working, as the steps in document 6 have, and each brings a check that runs without a browser.
+Make the world the one game first, and light enough to be that (in that order, as asked on 4 December 2026: the world was to be
+made light before it became the front page, but the person does not want the walk page kept apart, so it is folded in first); then
+give the walker a reason to cross it; then bring in the people and the horse that are already made; deepen the places and look for
+wonder after. Each stage leaves the game, the world's pages and the labs working, as the steps in document 6 have, and each brings a
+check that runs without a browser.
 
 | Stage | What | Size | Done when |
 |---|---|---|---|
 | **0** | Land what is in flight | small | The default branch holds everything, every check passes, the caves are on the map |
-| **1** | Light enough to open on | medium | 60 frames on the ways and 30 in a town on the M2 Pro at medium; under 2 gigabytes with a place standing; it plays on an iPad at low |
-| **2** | The world the default | medium | The published page opens on a quay of the world; every kind of place can be reached and played; a reload loses nothing |
+| **1** | The world the default | medium | The published page opens on a quay of the world; every kind of place can be reached and played; a reload loses nothing |
+| **2** | Light enough to open on | medium | 60 frames on the ways and 30 in a town on the M2 Pro at medium; under 2 gigabytes with a place standing; it plays on an iPad at low |
 | **3** | A reason to cross the world | large | On ten worlds the end is reached only through three places or more, in an order the world sets, with a shortcut found on the way; the world's solver passes a thousand worlds |
 | **4** | People and the horse in the world | medium | The horse is ridden from the harbour to a castle's gate; every place has people going about it, none through a wall |
 | **5** | Places that fit, and more of them | ongoing | The *Second seed* and *Approach* tests pass on most places, walked |
@@ -64,10 +66,43 @@ the labs working, as the steps in document 6 have, and each brings a check that 
 - Look through the stale branches on the remote (`great-albattani`, `inspiring-einstein`, `tender-darwin`, a few commits each) and
   delete those whose work is already here or in klaine/horsemountain, when asked.
 
-### Stage 1. Light enough to open on
+*Done* (4 December 2026), but for the sound, which only the person can hear, and the stale branches, not yet asked about. Merged into
+the default branch and published. `npm run check` passes (the valleys and islands in the whole run, the towns and mountain tops run
+again by kind after the mends): the two mountain tops' gallery way eased at the grade it needs over the top, the town's house in the
+sea from a wharf dug past its end, the town's house in the waterfront from a block whose front crossed it (document 3, item 95);
+`tools/buildingLab.ts 300` passes (two trees whose outer limbs went under the ground). Playwright is a development dependency. The caves: `tools/caves.ts` walks every cave and the deeps of four worlds; the deeps are made a step at a time
+on the page's thread, not in a worker (document 6, *Made over frames*, says why); the caves and the deeps are on the ink map and the
+plan; a frame at a cave's camp takes about what one at a place's door does, and a quarter of that in the dungeon. What is left of
+their cost is listed under stage 2.
 
-This comes before the world becomes the front page because the front page is what anyone opens, on whatever they have, and today two
-places standing fill a modest laptop's memory.
+### Stage 1. The world the default
+
+Step 6 of *The world as the game*, with the part of step 5 that shows most. Asked (4 December 2026): "I dont want the "walk page" be
+something separate", and, told what each has that the other has not, "Yes, after stage 0". The walk page plays a place no
+differently; what it adds is the world between the places and the ways about it: the land streamed in all round, places built as
+they are come to and remembered when left, the ways ridden and the ferry, the caves and the deeps, weather eased from place to place,
+the finer ground, its own touch controls. The game has what the walk page lacks: the opening card, the weather and hour menu, the end
+of a run with *Another place*, the keys `L`, `H`, `F`, `G` and `B`, the exports, a place outside any world and the gallery, the
+browser checks that walk every doorway and play a place through, and lakes and the mountain's sea of cloud.
+
+- `index.html` opens on the world; `?place=`, the gallery and the labs keep the single places for making and checking them.
+- Until stage 2 is done, a bound on memory: on a smaller machine one place built whole at a time, not two.
+- The browser checks (`play.cjs`, `roam.cjs` and the rest) able to play a place where it stands in the world.
+- The opening card chooses a world (or takes one from the seed) and says where the walker stands; while the first place is built, the
+  land is already there to look at.
+- **Progress kept** in the browser for each world: where the walker stands, the places reached, the keys held, doors opened, levers
+  thrown, finds and secrets. A place's game already goes on where it was left when it is built again; this keeps it across a reload.
+  `worldStore.ts` already keeps the world itself.
+- **The world's lakes and rivers drawn.** The most visible gap between places: a lake at sea level is bare shore now.
+- The game's menu for the weather and the hour on the world's page, which now takes them only from the address.
+- The README and `how-it-works.html` changed to open on the world.
+- Left for stage 5: how much sky each point of the land sees, and the crags near the walker carved.
+
+### Stage 2. Light enough to open on
+
+It was to come before the world became the front page, since the front page is what anyone opens, on whatever they have, and two
+places standing fill a modest laptop's memory. It comes straight after instead (asked, 4 December 2026), so until it is done the
+published page asks more of a machine than one place did.
 
 - **Places from afar as shells.** A place built twice in the worker: first coarse, when it comes within reach (its land, its
   buildings' walls and roofs with no rooms, glazing or furniture, its trees as the far land's cards); whole only within some
@@ -82,21 +117,8 @@ places standing fill a modest laptop's memory.
 - **Rock by distance.** Cliffs, boulders and rubble in tiers, as grass and leaves already are (document 3, *Left to do*).
 - **Timed** on the WebGL 2 fallback, on a laptop of 8 gigabytes with the processor's own graphics, and on an iPad, at the same points
   each time: Halhaven's quay, Strath Norith's gate, Elith Fell's door, a cave.
-
-### Stage 2. The world the default
-
-Step 6 of *The world as the game*, with the part of step 5 that shows most.
-
-- `index.html` opens on the world; `?place=`, the gallery and the labs keep the single places for making and checking them.
-- The opening card chooses a world (or takes one from the seed) and says where the walker stands; while the first place is built, the
-  land is already there to look at.
-- **Progress kept** in the browser for each world: where the walker stands, the places reached, the keys held, doors opened, levers
-  thrown, finds and secrets. A place's game already goes on where it was left when it is built again; this keeps it across a reload.
-  `worldStore.ts` already keeps the world itself.
-- **The world's lakes and rivers drawn.** The most visible gap between places: a lake at sea level is bare shore now.
-- The game's menu for the weather and the hour on the world's page, which now takes them only from the address.
-- The README and `how-it-works.html` changed to open on the world.
-- Left for stage 5: how much sky each point of the land sees, and the crags near the walker carved.
+- **The caves' long frames** (document 6, *Made over frames*): building a cave, 100 to 230 milliseconds; laying one, 100 to 150;
+  planning a pair's deeps, 80 to 125; the deeps' heaviest steps, 50 to 75. Built in the worker that builds places, or cut finer.
 
 ### Stage 3. A reason to cross the world
 

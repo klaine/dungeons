@@ -419,6 +419,10 @@ export function growTree(planting: Planting, wood: MeshBuilder, x: number, base:
         const step = length / steps, next = p.clone().addScaledVector(d, step);
         if (o.keepOut(next) || o.keepOut(next.lerp(p, 0.5))) { const way = giveWay(p, d, step, o.keepOut); if (!way) { cut = true; break; } d.copy(way); }
       }
+      // (Nor into the ground: a limb going down is held at a little over the trunk's foot, as a spreading oak's lowest limbs come down
+      // to the grass and run along it. A wide oak leans each limb further from the one bearing it and turns it up less, and with nothing
+      // to stop them its outer branches went on down, ten metres under the ground.)
+      if (level > 0 && d.y < 0) { const step = length / steps; d.y = Math.max(d.y, (base + 0.6 - p.y) / step); d.normalize(); }
       p.addScaledVector(d, length / steps);
       points.push(p.clone());
       radii.push(radius * (1 - (taper * s) / steps));

@@ -1618,13 +1618,15 @@ function layGallery(site: Site, m: Mountain, F: number, rng: Rng): void {
     for (let i = ends ? 0 : 1; i < n; i++) line.push([round(a[0] + ((b[0] - a[0]) * i) / n), round(a[1] + ((b[1] - a[1]) * i) / n), round(a[2] + ((b[2] - a[2]) * i) / n)]);
   };
   // (Where it comes out on the top is reckoned again from where the face has turned out to stand: a stair's length in
-  // from there, or further if the top is too high over it for a stair so short.)
+  // from there, or further if the top is too high over it for a stair so short. And not where the top stands so far over the
+  // climb, or under it, that the way across could not get down to it at a stair's grade: coming out high on a top that falls
+  // away to the climb, it was eased to a path's grade from either end, the two could not meet, and it broke by four metres.)
   const rLast = Math.hypot(pts[steps][0] - m.x, pts[steps][1] - m.z), rT = Math.hypot(climb[joins][0] - m.x, climb[joins][1] - m.z);
   let ex = 0, ez = 0, out = NaN;
   for (let len = IN; len <= (m.terrain ? 44 : 30) && rLast - len - rT > 6 && Number.isNaN(out); len++) {
     [ex, ez] = at(aT, rLast - len);
     const y = surf(ex, ez);
-    if (y - yP <= 0.5 * len && y - yP > -1) out = y;
+    if (y - yP <= 0.5 * len && y - yP > -1 && Math.abs(y - climb[joins][2]) <= 0.5 * Math.hypot(climb[joins][0] - ex, climb[joins][1] - ez)) out = y;
   }
   if (Number.isNaN(out)) return;
   void yE; void rE;
@@ -1639,13 +1641,12 @@ function layGallery(site: Site, m: Mountain, F: number, rng: Rng): void {
     const clearOf = (pts: [number, number][]) => pts.every(([x, z], i) => inside(m, x, z) > 6 && outside(m.level, x, z) > 6 && nearestOn(way, x, z, 8).off > 7 && (i > n - 5 || nearestOn(climb, x, z, 8).off > 6));
     const want = Math.min(20, d * 0.22) * (rng.fork('bow').chance(0.5) ? 1 : -1);
     const over = [want, -want, want / 2, -want / 2].map(lineOf).find(clearOf) ?? lineOf(0);
-    const across = levelLine(over, surf, out, ty, 0.34);
-    // (Where it has not the length to come down to the climb's level at a path's grade, its last strides are a stair onto it.)
-    const short = across[across.length - 1][2] - ty;
-    if (Math.abs(short) > 0.05) {
-      const n = Math.min(across.length - 1, Math.ceil(Math.abs(short) / 0.9) + 1);
-      for (let i = 0; i <= n; i++) { const k = across.length - 1 - n + i; across[k][2] = round(across[k][2] - short * (i / n)); }
-    }
+    // (Where it has not the length to come down to the climb's level at a path's grade, it is eased at the grade it needs, a stair's
+    // at most, so that it meets both ends. Eased at a path's grade, it fell short at both: its last strides were made a stair onto
+    // the climb, but its first stood a step down from where it came out of the rock.)
+    let length = 0;
+    for (let k = 1; k < over.length; k++) length += Math.hypot(over[k][0] - over[k - 1][0], over[k][1] - over[k - 1][1]);
+    const across = levelLine(over, surf, out, ty, Math.max(0.34, Math.abs(out - ty) / (length || 1) + 0.01));
     line.push(...across);
   }
   // Which of it is under the rock: wherever the land stands well over a man's height above it. (Not its first stretch, down from the way.)
