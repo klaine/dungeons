@@ -1331,7 +1331,7 @@ The machine this is developed on now has a graphics card, and tablets were repor
 
 ### Still open
 
-Defaults are what the plan currently assumes.
+Defaults are what the plan currently assumes. They are asked again with the world in mind, with what comes next, in [document 7](07-roadmap.md).
 
 1. **Texture sourcing.** Default: procedural materials first, with scanned sets accepted where a recipe falls short. The alternative is to lean on scanned libraries from the start, which looks good sooner but varies less and adds download weight.
 2. **Hardware floor.** Default: desktop browsers on a mid-range laptop at 60 frames per second, with a lower tier for integrated graphics. Phones are not targeted.
