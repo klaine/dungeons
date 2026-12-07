@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Dungeons</title>
+  <meta name="description" content="Places for adventure, made in the browser from a line of text: a country of harbour towns, castles' valleys, islands and mountain tops, with caves in its hills, to walk and play.">
+  <script>
+    // The game opens on the world. One place alone, built as the game built every place before the world was the game (for making
+    // and checking places), is place.html: an address that asks for one (by a seed, a kind of place, or no world) is sent there.
+    (function () {
+      var q = new URLSearchParams(location.search), h = location.hash.slice(1);
+      if (h.indexOf('=') >= 0) new URLSearchParams(h).forEach(function (v, k) { q.set(k, v); });
+      if (q.has('place') || q.has('seed') || q.get('world') === 'none' || q.get('scene') === 'test') location.replace('place.html' + location.search + location.hash);
+    })();
+  </script>
+  <style>:root{--sky:#9ab6cf;--panel:#0c0b0aa8;--panel-edge:#e8e2d659;--ink:#e8e2d6;--focus:#e0b070;--pressed:#e0b07073;--text:13px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;--lightningcss-light: ;--lightningcss-dark:initial;color-scheme:dark}html,body{overscroll-behavior:none;height:100%;margin:0;overflow:hidden}body{background:var(--sky);color:var(--ink);font:var(--text);-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}canvas#view{touch-action:none;width:100vw;height:100vh;display:block}#hud,#hint,#menus select,#menus .box{color:var(--ink);background:var(--panel);border-radius:6px}#hud{left:calc(12px + env(safe-area-inset-left,0px));top:calc(10px + env(safe-area-inset-top,0px));white-space:pre;font-variant-numeric:tabular-nums;pointer-events:none;max-width:calc(100vw - 24px);padding:8px 12px;position:fixed;overflow:hidden}#hint{right:calc(12px + env(safe-area-inset-right,0px));bottom:calc(10px + env(safe-area-inset-bottom,0px));pointer-events:none;max-width:calc(100vw - 24px);padding:6px 10px;transition:opacity .4s;position:fixed}#hint .touch{display:none}#menus{right:calc(12px + env(safe-area-inset-right,0px));top:calc(10px + env(safe-area-inset-top,0px));flex-wrap:wrap;justify-content:flex-end;align-items:stretch;gap:8px;display:flex;position:fixed}#menus select{font:inherit;border:1px solid var(--panel-edge);max-width:46vw;padding:6px 8px}#menus .box{border:1px solid var(--panel-edge);cursor:pointer;white-space:nowrap;align-items:center;gap:7px;padding:6px 10px;display:inline-flex}#menus .box input{width:16px;height:16px;accent-color:var(--focus);margin:0}#menus a.box{color:var(--focus);text-decoration:none}#menus select:focus-visible,#menus .box:focus-within{outline:2px solid var(--focus);outline-offset:1px}#menus button.box{font:inherit}#weatherMenu{z-index:3;right:calc(12px + env(safe-area-inset-right,0px));top:calc(56px + env(safe-area-inset-top,0px));box-sizing:border-box;background:var(--panel);border:1px solid var(--panel-edge);border-radius:6px;grid-template-columns:82px 150px 34px;align-items:center;gap:4px 10px;width:300px;padding:8px 12px;display:grid;position:fixed}#weatherMenu[hidden]{display:none}#weatherMenu input[type=range]{width:150px;accent-color:var(--focus)}#weatherMenu select{font:inherit;color:inherit;border:1px solid var(--panel-edge);background:#0b0a0999;border-radius:3px;padding:2px 4px}#weatherMenu select option{color:#111}body.intro #weatherMenu{visibility:hidden}#weatherMenu .own{align-items:center;gap:6px;display:inline-flex}#weatherMenu .own input{accent-color:var(--focus);margin:0}#weatherMenu output{opacity:.7;font-variant-numeric:tabular-nums}#weatherMenu .note{opacity:.6;grid-column:1/-1;font-size:12px}#stick{border:1.5px solid var(--panel-edge);pointer-events:none;opacity:0;background:#0b0a0938;border-radius:50%;width:112px;height:112px;margin:-56px 0 0 -56px;transition:opacity .15s;position:fixed}#stick.on{opacity:1}#knob{background:#e8e2d680;border-radius:50%;width:46px;height:46px;margin:-23px 0 0 -23px;transition:background .15s;position:absolute;top:50%;left:50%}#stick.run #knob{background:var(--focus)}.pad{border:1.5px solid var(--panel-edge);width:56px;height:56px;color:var(--ink);letter-spacing:.08em;text-transform:uppercase;touch-action:none;-webkit-user-select:none;user-select:none;background:#0b0a0952;border-radius:50%;padding:0;font:600 11px/1 ui-sans-serif,system-ui,sans-serif;display:none;position:fixed}.pad:active,.pad[aria-pressed=true]{background:var(--pressed)}#fly{right:calc(22px + env(safe-area-inset-right,0px));bottom:calc(26px + env(safe-area-inset-bottom,0px));width:68px;height:68px;font-size:12px}#up{right:calc(28px + env(safe-area-inset-right,0px));bottom:calc(108px + env(safe-area-inset-bottom,0px))}#down{right:calc(104px + env(safe-area-inset-right,0px));bottom:calc(32px + env(safe-area-inset-bottom,0px))}#next{right:calc(28px + env(safe-area-inset-right,0px));bottom:calc(180px + env(safe-area-inset-bottom,0px))}body.touch #fly,body.touch #next,body.touch.flying #up,body.touch.flying #down{display:block}body.touch #hint{right:auto;left:calc(12px + env(safe-area-inset-left,0px));max-width:calc(100vw - 140px)}body.touch #hint .keys{display:none}body.touch #hint .touch{display:inline}body.touched #hint{opacity:0}@media (max-width:640px){#menus{left:calc(12px + env(safe-area-inset-left,0px));justify-content:flex-start}#menus select{max-width:44vw}#hud{top:calc(98px + env(safe-area-inset-top,0px));padding:6px 9px;font-size:10px}#hint{font-size:11px}}#intro{z-index:5;box-sizing:border-box;text-align:center;border:1px solid var(--panel-edge);background:#0b0a09db;border-radius:6px;width:min(88vw,33em);padding:22px 30px 20px;position:fixed;top:50%;left:50%;transform:translate(-50%,-50%)}#intro[hidden]{display:none}#intro h2{letter-spacing:.12em;text-transform:uppercase;margin:0 0 8px;font:600 20px/1.2 ui-serif,Georgia,serif}#intro p{margin:0 0 12px;font:15px/1.5 ui-serif,Georgia,serif}#intro .how{font:13px/1.5 var(--text);opacity:.82}#intro .how.touch,body.touch #intro .how.keys{display:none}body.touch #intro .how.touch{display:block}#intro .row{flex-wrap:wrap;justify-content:center;gap:16px;margin:0 0 14px;display:flex}#intro label{opacity:.9;font-size:13px}#intro select{font:inherit;color:inherit;border:1px solid var(--panel-edge);background:#0b0a0999;border-radius:3px;padding:3px 6px}#intro select option{color:#111}#begin{color:inherit;cursor:pointer;letter-spacing:.06em;background:#e0b0704d;border:1px solid #e8e2d680;border-radius:3px;padding:10px 26px;font:600 15px/1 ui-sans-serif,system-ui,sans-serif}#begin:hover,#begin:focus-visible{background:#e0b07080;outline:none}#introState{opacity:.65;font-variant-numeric:tabular-nums;min-height:1.45em;margin-top:10px;font-size:12px}#intro .more{opacity:.7;margin-top:6px;font-size:12px}#intro .more a{color:var(--focus)}body.intro #hud,body.intro #menus,body.intro #hint,body.intro #stick,body.intro .pad{visibility:hidden}</style>
+  <script type="module" crossorigin src="./assets/modulepreload-polyfill-P2Xu9kJm.js"></script>
+  <script type="module" crossorigin src="./assets/BufferGeometryUtils-Bp30tmEM.js"></script>
+  <script type="module" crossorigin src="./assets/rolldown-runtime-DK3Fl9T5.js"></script>
+  <script type="module" crossorigin src="./assets/MarchingCubes-JSrdGpbl.js"></script>
+  <script type="module" crossorigin src="./assets/rng-m6Ywe3OL.js"></script>
+  <script type="module" crossorigin src="./assets/castle-CAKW7wB7.js"></script>
+  <script type="module" crossorigin src="./assets/three.module-5DUynIsJ.js"></script>
+  <script type="module" crossorigin src="./assets/textures-YAsCejFc.js"></script>
+  <script type="module" crossorigin src="./assets/builtMaterials-BYC4gPCh.js"></script>
+  <script type="module" crossorigin src="./assets/site-B7RFkHrn.js"></script>
+  <script type="module" crossorigin src="./assets/town-PuaiumAl.js"></script>
+  <script type="module" crossorigin src="./assets/cathedral-ClB9ITv7.js"></script>
+  <script type="module" crossorigin src="./assets/sound-BOptUtAj.js"></script>
+  <script type="module" crossorigin src="./assets/inkWorld-E9fNjN0a.js"></script>
+  <script type="module" crossorigin src="./assets/MeshBVH-hJjN5w-y.js"></script>
+  <script type="module" crossorigin src="./assets/main-Coi2x3q3.js"></script>
+</head>
+<body>
+  <canvas id="view"></canvas>
+  <div id="intro" hidden>
+    <h2 id="introName">Dungeons</h2>
+    <p id="introText"></p>
+    <p class="how keys">Click to look about, <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd> to walk, <kbd>Shift</kbd> to run, <kbd>Space</kbd> to jump. <kbd>M</kbd> opens the map of the world: click a place on it to go there. <kbd>R</kbd> rides along a way, or takes the ferry. Doors and keys need no button: walk up to them.</p>
+    <p class="how touch">Drag on the left of the screen to walk, and push further to run. Drag on the right to look. Doors and keys need no button: walk up to them.</p>
+    <div class="row">
+      <label>World <select id="introWorld"></select></label>
+      <label>Detail <select id="quality">
+        <option value="low">Low: for older phones and laptops</option>
+        <option value="medium">Medium</option>
+        <option value="high">High</option>
+        <option value="ultra">Ultra: for desktops with a good card</option>
+      </select></label>
+    </div>
+    <button id="begin" type="button">Begin</button>
+    <div id="introState"></div>
+    <div class="more"><a href="#" id="afresh" hidden>Forget this world and begin again</a></div>
+    <div class="more"><a href="world.html">The world's map</a> · <a href="place.html">One place alone</a> · <a href="gallery.html">Gallery</a> · <a href="how-it-works.html">How it works</a></div>
+  </div>
+  <div id="hud">Starting…</div>
+  <div id="menus">
+    <select id="worlds" aria-label="World"></select>
+    <select id="where" aria-label="Go to"></select>
+    <label class="box" title="Lay the ground near you at half a metre, with tussocks, stones and rills"><input type="checkbox" id="fine"> Half-metre ground</label>
+    <button class="box" id="weather" type="button" title="The time of day, the season and the weather">Weather</button>
+    <a class="box" id="play" href="./place.html" title="This place alone, built as one place is built for making and checking it">Alone</a>
+  </div>
+  <div id="weatherMenu" hidden>
+    <label for="wHour">Time of day</label>
+    <select id="wHour"><option value="morning">morning</option><option value="midday">midday</option><option value="evening">evening</option><option value="sunset">sunset</option><option value="dusk">dusk</option><option value="night">night</option></select><span></span>
+    <label for="wSeason">Season</label>
+    <select id="wSeason"><option value="spring">spring</option><option value="summer">summer</option><option value="autumn">autumn</option></select><span></span>
+    <label for="wOwn">Places</label><label class="own"><input id="wOwn" type="checkbox"> each its own weather</label><span></span>
+    <label for="wCloud">Cloud</label><input id="wCloud" type="range" min="0" max="1" step="0.01"><output for="wCloud"></output>
+    <label for="wForm">Cloud lies</label>
+    <select id="wForm"><option value="heaped">heaped</option><option value="layered">in banks</option></select><span></span>
+    <label for="wMist">Mist</label><input id="wMist" type="range" min="0" max="1" step="0.01"><output for="wMist"></output>
+    <label for="wHaze">Haze</label><input id="wHaze" type="range" min="0" max="1" step="0.01"><output for="wHaze"></output>
+    <label for="wRain">Rain</label><input id="wRain" type="range" min="0" max="1" step="0.01"><output for="wRain"></output>
+    <label for="wWind">Wind</label><input id="wWind" type="range" min="0" max="2.5" step="0.05"><output for="wWind"></output>
+    <span class="note">The weather changes as you watch, and is the same everywhere until each place is given its own again. A new time of day or season makes the world again, and puts you back where you stood.</span>
+  </div>
+  <div id="hint"><span class="keys">Click to look about · W A S D to walk · Shift to run · Space to jump · V to fly (Space up, C down) · P next place · 1 to 4 a valley head, Shift+1 to 4 an island · R ride a way, or the ferry · M the map · T triangles · N sound</span><span class="touch">Left thumb to walk, push far to run · drag on the right to look · Fly, Up and Down · Next place</span></div>
+</body>
+</html>
