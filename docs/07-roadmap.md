@@ -98,6 +98,12 @@ browser checks that walk every doorway and play a place through, and lakes and t
 - The README and `how-it-works.html` changed to open on the world.
 - Left for stage 5: how much sky each point of the land sees, and the crags near the walker carved.
 
+*Done on its branch* (4 December 2026), not yet published: `index.html` opens on the world, at a harbour town's quay the first
+time; one place alone is `place.html`; the card, the bound on memory, what is kept across a reload, the weather menu, the lakes and
+rivers, and the play-through in the world (`worldplay.cjs`) are in; a harbour town, an island, a valley head and a mountain top of
+`w2` are each played through where they stand. Document 6, step 6, says how, and document 3, item 96, what was checked. In the app's
+own browser the page crashed with two valley heads of ten million triangles standing: stage 2 is not to wait.
+
 ### Stage 2. Light enough to open on
 
 It was to come before the world became the front page, since the front page is what anyone opens, on whatever they have, and two

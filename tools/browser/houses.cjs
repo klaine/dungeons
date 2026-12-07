@@ -12,7 +12,7 @@ const { chromium } = require('playwright');
     const page = await browser.newPage({ viewport: { width: 240, height: 135 }, deviceScaleFactor: 1 });
     page.on('pageerror', (e) => console.log('[pageerror]', e.message.slice(0, 200)));
     const ask = place === 'valley' ? 'settle=town' : 'place=town';
-    await page.goto(`http://localhost:${process.env.PORT || 5173}/?seed=${seed}&${ask}&nobake=1&dpr=1&bloom=0&air=0&nointro`);
+    await page.goto(`http://localhost:${process.env.PORT || 5173}/place.html?seed=${seed}&${ask}&nobake=1&dpr=1&bloom=0&air=0&nointro`);
     await page.waitForFunction(() => typeof window.__capture === 'function' && (window.__frames ?? 0) > 1, null, { timeout: 3000000, polling: 3000 });
     const rows = await page.evaluate(async (many) => {
       const C = await import('/src/core/canal.ts'), K = await import('/src/core/brick.ts'), I = await import('/src/core/interior.ts'), T = await import('/src/core/town.ts');

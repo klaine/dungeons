@@ -115,7 +115,9 @@ export interface PlaceLife {
  * anchored, and the small things left about to be found.
  */
 export interface PlaceGame {
-  site: Pick<Site, 'places' | 'ways' | 'items' | 'levers' | 'start' | 'goal' | 'secret'>;
+  site: Pick<Site, 'places' | 'ways' | 'items' | 'levers' | 'start' | 'goal' | 'secret' | 'wallThickness'>;
+  /** Where the game's player arrives, and the track from there into its first room (`SceneDescription`'s `spawn` and `track`): for playing it through (`playthrough`). */
+  arrival: { spawn: [number, number, number] | null; track: [number, number][] };
   doors: {
     way: number; hinge: [number, number, number]; yaw: number; swing: number; halfWidth: number; spring: number; thickness: number;
     material: 'wood' | 'stone'; blocker: { min: [number, number, number]; max: [number, number, number] }; centre: [number, number, number]; barSide: number;
@@ -436,7 +438,8 @@ export function packPlace(site: Site, info: { kind: string; n: number; name: str
   // What its game is played with, in its own ways (`PlaceGame`).
   const v = (q: Vector3): [number, number, number] => [q.x, q.y, q.z];
   const game: PlaceGame = {
-    site: { places: site.places, ways: site.ways, items: site.items, levers: site.levers, start: site.start, goal: site.goal, secret: site.secret },
+    site: { places: site.places, ways: site.ways, items: site.items, levers: site.levers, start: site.start, goal: site.goal, secret: site.secret, wallThickness: site.wallThickness },
+    arrival: { spawn: d.spawn ? v(d.spawn.position) : null, track: d.track ?? [] },
     doors: (d.doors ?? []).map((o) => {
       const g = o.leaf?.build();
       const arr = (name: string) => g!.getAttribute(name).array;

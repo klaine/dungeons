@@ -996,7 +996,82 @@ leaves both the game and the walk working:
    two in the water), which fail alike on the default branch alone, where its cathedral changed the towns' layouts.
 5. **The world's own light, water and rock.** How much sky each point of the land sees, worked out in the workers that make the squares
    (from the heights about it), for the land between places that no bake reaches; lakes and rivers; the crags near the walker carved.
+   *Lakes and rivers: done* (4 December 2026, with step 6; below, *Lakes and rivers*). The light of the sky and the crags are left for
+   stage 5 of [document 7](07-roadmap.md).
 6. **The world the default.** The game's own page opens on the world; single places stay, for making and checking them.
+   *Done* (4 December 2026), as stage 1 of [document 7](07-roadmap.md). Asked: "I dont want the "walk page" be something separate",
+   then "Start stage 1".
+   - **The pages.** `index.html` is the world's program (`src/worldwalk/main.ts`, which the route page shares); the game of one place
+     alone is `place.html` (`src/app/main.ts`), and an address that asks for a seed, a kind of place, `world=none` or the test scene is
+     sent there, so that old links to a place still open it. The gallery's cards, the world page's **Alone** and the world's own
+     **Alone** open places there; the world page's **Go there** and a click on its map open the world at that place (`?at=valley1`).
+     `walk.html` leads to `index.html`, keeping what was asked. The browser checks that play one place (`play.cjs`, `roam.cjs` and the
+     rest) open `place.html`.
+   - **The opening card.** It names the country, chooses the world (`w0` to `w5`, or the one asked) and the level of detail, and says
+     where the walker stands: the first time on the quay of a harbour town, six metres in from its edge, facing up into the town with
+     the sea behind (`onQuay`); after that where it was left, with how many of the country's places have been reached. Behind it the
+     world is made and its land drawn, and the first place begins to build; **Begin** waits only for the world. `?nointro` leaves it
+     out, and so does coming back from a change of hour or season (`dungeons.again`, for the session alone).
+   - **Kept in the browser.** `dungeons.world.<seed>` (and the size, if not the usual) holds where the walker stands, and on what
+     floor, so that once the place there stands again it is stood on that floor and not on the roof or the land under it
+     (`standOn`); the places reached; each place's game (`PlaceState` in `places.ts`: its keys, the rooms visited, the doors opened,
+     the keys taken, the levers thrown, whether won, the finds taken and whether its secret was found); and the caves and the deeps
+     (`CaveProgress` in `caves.ts`: each cave visited and its chest opened, each pair's deeps walked and which of their chests opened,
+     by where they lie). It is written every two seconds and when the page is hidden or left; while flying, sailing or under the land the last spot
+     on it is kept instead. `?fresh`, or *Forget this world and begin again* on the card, forgets it.
+   - **A bound on memory.** One place stands at a time on a smaller machine: where the browser says it has four gigabytes or less
+     (`navigator.deviceMemory`), on a touch screen, or at the low level of detail; two elsewhere (`?most=` either). Until places far off
+     are built as shells (stage 2), two places standing whole are what fill a modest machine's memory.
+   - **Weather.** The game's menu, under **Weather** in the row of menus: the hour and the season build the world's places again (the
+     page loads again where the walker stood, without the card), and cloud, its form, mist, haze, rain and wind change as one watches.
+     What it chooses is kept (`dungeons.air`), and the address may still ask for any of them. *Each place's own*, ticked, leaves the
+     weather to the places, eased from one to the next as before.
+   - **Played where it stands.** The game's play-through, the solver's route walked room by room by the player's body with doors and
+     keys answering as in play, is its own module now (`src/app/playthrough.ts`), told by its caller how to steer the body and where
+     it is. `__dbg.playthrough()` runs it in a place alone; `__walk.playthrough('valley1')` runs it in the world, from where that
+     place's player arrives, with the walker's own body and the place's game turned through its frame; `tools/browser/worldplay.cjs`
+     plays places so and then loads the page again and checks that the first one won is still won. Played so, `w2`'s first harbour
+     town, Rosmouth, stuck coming down from its cathedral's tower top, and stuck alike played alone (`play.cjs w2-coast1:1` with
+     `WORLD=w2 PLACE=town`): an older fault of the play-through, not of the world. On that tower top the well of the stair lies on one
+     side of the spire's plinth with too little room between them to pass, so the head of the stair is reached only round the other
+     side. The play-through goes round a room by its corners, and after a walk on from one corner failed it tried the next corner from
+     wherever that walk had stopped, here wedged between the plinth and the well; it now walks back to the corner first
+     (`reachIn` in `playthrough.ts`). Rosmouth is then won in the world, both keys, the crypt and the shrine, in six seconds.
+     `w2`'s first island stuck at once, and this was the world's fault: its player arrives at the far end of its jetty, out over the
+     sea beyond the island's land, and there the world's rule for the sea held the walker, its ground being the sea's floor; nearer in,
+     the place's own rule for its sea did the same, its single ray down the jetty's middle running along the joint between its blocks
+     wherever a course is two across, and seeing the sea's floor. Both now look for a floor the place has built within a step of the
+     feet, under the foot's middle and six centimetres about it (`floorUnder` in `places.ts`), so that the jetty is walked to its end
+     in the world as in the game. (Looked for further out, 22 centimetres, the walker slipped off the edge of Rosmouth's quay before
+     the sea's rule turned it back, into the quay's stone, and fell through it.) A place is played only once it stands whole
+     (`playOf`): its game comes in before the last of its meshes, and a body set going then fell through it. And wherever the walker
+     is put (`teleport`), that is where it last stood dry: turned back from the sea after a jump across the world, it went to its old
+     dry spot at the new height, inside whatever stood there, and fell. Selrin Island is then won from the jetty's end, its gold key
+     taken and its sanctum reached; walked off either side of the jetty or its end, or off Rosmouth's quay, the walker is turned back
+     at the edge and stays on the stone. Strath Yrrin (`valley1`) and Ben Bran (`mountain1`) are won too, each from where its player
+     arrives. In software (`worldplay.cjs` without `REAL_GPU`) a valley head of ten million triangles did not stand within half an
+     hour, its meshes still going in; these four were played in the app's own browser, on the graphics card. There, with Strath
+     Yrrin standing and Glen Lorden (10.8 million) being put in beside it, the page crashed, most likely for want of memory; with one
+     place standing (`?most=1`) it did not. That is the weight stage 2 of document 7 is to take off.
+
+   **Lakes and rivers.** A river is graded on the land at a metre in the world's worker, as a way is (`gradeRiver` in
+   `src/core/river.ts`): its course taken four metres a point, its breadth along it, its surface the land under its line drawn out smooth,
+   never rising downstream, and a quarter of a metre under that, and its bed under its surface by 0.25 to 0.95 metres as it is
+   broad; where it runs through a lake or into the sea it stops, and goes on beyond as a stretch of its own. It is a `Way` with a half
+   breadth and a surface at each point, and is cut into the squares after the ways (`withRivers` in `way.ts`): its bed level across
+   its breadth, its banks rising to twelve centimetres over its water within a metre (`RIVER_EDGE`) and easing back to the land as a
+   way's bank does. Cut before the ways, a road beside a river filled its channel; cut after them, a bridge is still to come where a
+   way crosses one. Its water is the game's `Water` (`src/worldwalk/worldWater.ts`): a ribbon at its surface out to a metre past its
+   bed, laid within 1.1 kilometres of the walker, where the land at a metre is, and laid again every 350 metres. A lake is a flat
+   sheet at its level out to its shore (`World.lakes`). Both mirror the sky, not the scene, and none of them is drawn inside a place
+   standing, which draws its own. The walker wades in both, and is stopped where a lake's floor lies half a metre under its surface.
+   `?rivers=0` cuts and draws no rivers. A cave's camp is levelled after the rivers are cut, and is kept eight metres clear of a
+   river's bed (`caveSpots` asked so by the page, and by `tools/caves.ts`): on `w2` that leaves seven caves and two pairs of the ten and
+   four there were, all walked to their chests and through their deeps by `tools/caves.ts w2`. `tools/rivers.ts w2`: 29 rivers in 74 stretches, 38.3 kilometres, graded in two seconds after
+   the ways' nine; 52 squares about six points along them meet to the millimetre; the water over a river's middle is 0.38 metres at
+   the least, 0.47 in the middle of the range and under 0.85 at nine points in ten (the few deeper lie where one river runs into
+   another's bed or into a lake); at the edge of the water as drawn, the land lies under its surface at 4.3% of points, leaving out
+   bends and the joins of rivers.
 
 ## Caves and dungeons in the world
 

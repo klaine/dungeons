@@ -1,7 +1,7 @@
 import { Rng } from './rng';
 import { fbmd, HeightField, landDetail, wearByFrost, wearByWater } from './terrain';
 import { Ground, groundsOpen, withGrounds } from './fit';
-import { gradeHeights, Way, WAY, WayIndex, withWay } from './way';
+import { alongWay, gradeHeights, RIVER_EDGE, Way, WAY, WayIndex, withRivers, withWay } from './way';
 import { type CaveSite, caveOpen, inCaveHole, nearCave, withCave } from './cave';
 
 /**
@@ -221,8 +221,11 @@ export function makeSquare(g: TileGrid, tiles: TileData[], i: number, j: number,
   // they lie. Each point of a way's bed and a strip either side is kept in every mesh near enough to see its track (`keep`): the
   // ground's material reads the track from a number that changes by a metre to the metre across it, and a triangle broader than the
   // track would spread that number over the grass.
+  // (A river's bed is a way's too (`river.ts`), but cut after the ways, all the rivers together (`withRivers`): a way beside a river,
+  // cut first, filled its bed with its bank where the two came close; and a way crossing a river crosses it by a ford.)
   let keep: Float32Array | undefined;
-  const near = ways.map((w) => new WayIndex(w)).filter((ix) => ix.touches(x0, z0, x0 + SQUARE.size, z0 + SQUARE.size));
+  const touching = ways.map((w) => new WayIndex(w)).filter((ix) => ix.touches(x0, z0, x0 + SQUARE.size, z0 + SQUARE.size));
+  const near = touching.filter((ix) => !ix.way.surface), rivers = touching.filter((ix) => ix.way.surface);
   if (near.length) {
     keep = new Float32Array(SQUARE.n * SQUARE.n);
     const strip = WAY.half + WAY.shoulder + 4;
@@ -236,6 +239,19 @@ export function makeSquare(g: TileGrid, tiles: TileData[], i: number, j: number,
         const n = ix.near(x, z);
         if (n && n.d < strip) keep[k] = WAY_KEEP;
       }
+    }
+  }
+  // (Each river's bed and banks kept in every mesh near enough to see its water, as a way's track is: meshed coarsely, its bed was
+  // filled and the water drawn under the land.)
+  if (rivers.length) {
+    keep ??= new Float32Array(SQUARE.n * SQUARE.n);
+    for (let jj = 0; jj < SQUARE.n; jj++) for (let ii = 0; ii < SQUARE.n; ii++) {
+      const k = jj * SQUARE.n + ii, x = x0 + ii, z = z0 + jj;
+      const edge = nearHoles.length ? Math.min(...nearHoles.map((h) => smooth(holeAt(h, x, z).out / 25))) : 1;
+      if (edge <= 0) continue;
+      const v = withRivers(rivers, x, z, out[k]);
+      out[k] = edge >= 1 ? v : out[k] + (v - out[k]) * edge;
+      for (const ix of rivers) { const n = ix.near(x, z); if (n && n.d < alongWay(ix.way, 'halves', n.at, ix.way.half) + RIVER_EDGE + 2) { keep[k] = WAY_KEEP; break; } }
     }
   }
   if (grounds.length) for (let jj = 0; jj < SQUARE.n; jj++) for (let ii = 0; ii < SQUARE.n; ii++) {

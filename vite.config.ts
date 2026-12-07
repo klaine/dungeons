@@ -40,9 +40,11 @@ export default defineConfig({
   build: {
     target: 'es2022',
     chunkSizeWarningLimit: 1500,
-    // Eight pages: the tool itself, the gallery of candidates, the map of a world, a walk over a world's land streamed in at a metre, the
-    // small example that reads what it exports, the building lab, the route lab (a way from a town to a valley head, walked), and the
-    // figure lab (figures steered and sent about on a small stage).
-    rollupOptions: { input: { main: 'index.html', gallery: 'gallery.html', world: 'world.html', walk: 'walk.html', viewer: 'examples/viewer/index.html', buildings: 'lab/buildings.html', route: 'lab/route.html', figures: 'lab/figures.html', slope: 'lab/slope.html' } },
+    // The pages: the game, which opens on the world, its land streamed in at a metre and its places built as one comes; one place alone,
+    // as every place was built before the world was the game (for making and checking places); the gallery of candidates; the map of
+    // a world; the walk's old address, which leads to the game; the small example that reads what it exports; the building lab; the
+    // route lab (a way from a town to a valley head, walked); the figure lab (figures steered and sent about on a small stage); and the
+    // downhill run.
+    rollupOptions: { input: { main: 'index.html', place: 'place.html', gallery: 'gallery.html', world: 'world.html', walk: 'walk.html', viewer: 'examples/viewer/index.html', buildings: 'lab/buildings.html', route: 'lab/route.html', figures: 'lab/figures.html', slope: 'lab/slope.html' } },
   },
 });

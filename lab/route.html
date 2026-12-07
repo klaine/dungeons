@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Dungeons: a way from a town to a valley</title>
   <!-- Where the game is, from this folder: the "Enter" links open it on either end of the way. -->
-  <meta name="dungeons-game" content="../index.html">
+  <meta name="dungeons-game" content="../place.html">
   <style>
-    /* The walk page's look (walk.html): the sky behind the picture, dark glass panels over it. */
+    /* The game's look in the world (index.html): the sky behind the picture, dark glass panels over it. */
     :root {
       --sky: #9ab6cf;
       --panel: rgba(12, 11, 10, 0.66);
@@ -76,8 +76,8 @@
     <select id="worlds" aria-label="World"></select>
     <select id="where" aria-label="Way to walk"></select>
     <a class="box" id="mapbutton" href="#" role="button" aria-pressed="false" title="The ink map of the way and the country about it (M)">Map</a>
-    <a class="box" id="enter-from" href="../index.html" hidden>Enter the town</a>
-    <a class="box" id="enter-to" href="../index.html" hidden>Enter the valley</a>
+    <a class="box" id="enter-from" href="../place.html" hidden>Enter the town</a>
+    <a class="box" id="enter-to" href="../place.html" hidden>Enter the valley</a>
   </div>
   <canvas id="routemap" aria-label="Map of the way"></canvas>
   <div id="inkpanel" hidden>

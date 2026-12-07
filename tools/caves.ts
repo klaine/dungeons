@@ -15,9 +15,10 @@
 import { DoubleSide, PerspectiveCamera, Ray, Scene, Vector3 } from 'three';
 import { Player } from '../src/app/player';
 import { caveSpots, nearCave, siteLocal, sitePoint, withCave } from '../src/core/cave';
+import { gradeRivers } from '../src/core/river';
 import { gradeNetwork, networkLines } from '../src/core/route';
 import { insideSquares, makeSquare, type Square, SQUARE, squareCount, squareOrigin, type TileData, type TileGrid, tilesFor } from '../src/core/stream';
-import { WayIndex } from '../src/core/way';
+import { alongWay, WayIndex } from '../src/core/way';
 import { COVER, TILE, world, worldTile } from '../src/core/world';
 import { WorldColliders } from '../src/worldwalk/body';
 import { WorldCaves } from '../src/worldwalk/caves';
@@ -27,12 +28,15 @@ const began = performance.now();
 const w = world(seed), p = w.plan, f = w.field, grid: TileGrid = { stride: TILE.stride, over: TILE.over, hx: p.hx, hz: p.hz };
 // The ways as the walk page lays and grades them, and where caves may go beside them, as it asks (`main.ts`).
 const ways = gradeNetwork(w, networkLines(w)), wayIxs = ways.map((x) => new WayIndex(x));
+// (And the rivers, whose beds the squares are cut with after the ways', and which caves are kept clear of.)
+const rivers = gradeRivers(w), riverIxs = rivers.map((x) => { const xs = x.points.map((q) => q[0]), zs = x.points.map((q) => q[1]), r = x.half + 40; return { ix: new WayIndex(x), box: [Math.min(...xs) - r, Math.min(...zs) - r, Math.max(...xs) + r, Math.max(...zs) + r] }; });
+const inRiver = (x: number, z: number, by: number) => riverIxs.some(({ ix, box }) => { if (x < box[0] || x > box[2] || z < box[1] || z > box[3]) return false; const n = ix.near(x, z); return !!n && n.d < alongWay(ix.way, 'halves', n.at, ix.way.half) + by; });
 const grounds = w.places.flatMap((q) => (q.ground ? [q.ground] : []));
 const coverAt = (x: number, z: number) => w.cover[Math.min(f.nz - 1, Math.max(0, Math.round((z - f.z0) / f.cell))) * f.nx + Math.min(f.nx - 1, Math.max(0, Math.round((x - f.x0) / f.cell)))];
 const offWays = (x: number, z: number, by: number) => { for (const ix of wayIxs) { const n = ix.near(x, z); if (n && n.d < ix.way.half + by) return false; } return true; };
 const dry = (x: number, z: number) => { const c = coverAt(x, z); return c !== COVER.sea && c !== COVER.lake && f.smoothAt(x, z) > 3; };
 const offPlaces = (x: number, z: number) => w.places.every((q) => Math.hypot(x - q.x, z - q.z) > (q.kind === 'valley' || q.kind === 'coast' ? 1100 : 800));
-const spots = caveSpots((x, z) => f.smoothAt(x, z), ways, (x, z) => dry(x, z) && offPlaces(x, z) && offWays(x, z, 2.5) && insideSquares(grid, x, z, 150), most);
+const spots = caveSpots((x, z) => f.smoothAt(x, z), ways, (x, z) => dry(x, z) && offPlaces(x, z) && offWays(x, z, 2.5) && !inRiver(x, z, 8) && insideSquares(grid, x, z, 150), most);
 console.log(`${seed}: ${spots.length} cave spots, ${spots.filter((s) => s.pair !== undefined).length / 2} pairs; the world and its ${ways.length} ways in ${((performance.now() - began) / 1000).toFixed(0)} s`);
 // (Spots nearer one another than a cave is built from: the page steps only the first of them, `WorldCaves.update`.)
 if (process.env.DEBUG) spots.forEach((a, i) => spots.forEach((b, j) => { if (j > i && Math.hypot(a.x - b.x, a.z - b.z) < 480) console.log(`    caves ${i + 1} and ${j + 1} are ${Math.hypot(a.x - b.x, a.z - b.z).toFixed(0)} m apart`); }));
@@ -55,7 +59,7 @@ const squareAt = (x: number, z: number): Square | null => {
   let s = squares.get(key);
   if (!s) {
     const [x0, z0] = squareOrigin(grid, i, j), near = (caves?.sites ?? []).filter((c) => nearCave(c, x0 + S / 2, z0 + S / 2, S / 2));
-    s = makeSquare(grid, tilesFor(grid, i, j).map(([a, b]) => tile(a, b)), i, j, p.n, grounds, ways, [], near);
+    s = makeSquare(grid, tilesFor(grid, i, j).map(([a, b]) => tile(a, b)), i, j, p.n, grounds, [...rivers, ...ways], [], near);
     squares.set(key, s); squareMs += s.ms;
   }
   return s;
@@ -72,7 +76,7 @@ const landIn = (x0: number, z0: number, x1: number, z1: number) => { for (let z 
 const colliders = new WorldColliders(heightAt, () => [], (x, z) => !!caves?.inHole(x, z));
 caves = new WorldCaves(spots, {
   scene: new Scene(), colliders, heightAt, landIn, seed: p.seed, cover: [0.4, 0.5, 0.3], lattice: (x, z) => f.smoothAt(x, z),
-  open: (x, z) => dry(x, z) && offWays(x, z, 2.5),
+  open: (x, z) => dry(x, z) && offWays(x, z, 2.5) && !inRiver(x, z, 6),
 });
 caves.onLaid = (_site, b) => {
   for (const [k, s] of squares) if (s.x0 < b[2] && s.x0 + S > b[0] && s.z0 < b[3] && s.z0 + S > b[1]) squares.delete(k);

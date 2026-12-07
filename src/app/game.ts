@@ -69,6 +69,8 @@ export class Game {
 
   /** Whether the relic in the hidden chamber has been found. */
   foundSecret = false;
+  /** Marks the relic found without its finding: as a game kept in the browser was left (the world's `WorldPlaces`). */
+  secretFound(): void { this.foundSecret = true; if (this.relic) this.relic.group.visible = false; }
   private relic: { group: Group; at: Vector3 } | null = null;
   /** Small things left about the valley, and whether each has been picked up. */
   readonly finds: { group: Group; at: Vector3; what: string; taken: boolean }[] = [];

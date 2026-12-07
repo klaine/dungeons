@@ -52,6 +52,8 @@ interface Pair {
 }
 
 export interface CaveSay { said?: string }
+/** What the walker has done in the caves, as kept in the browser (`WorldCaves.progress`). */
+export interface CaveProgress { caves?: Record<string, { visited: boolean; opened: boolean }>; deeps?: Record<string, { walked: boolean; opened: number[] }> }
 
 export class WorldCaves {
   /** The light carried in by the walker, and the campfire's: one pair for every cave, lighting only the caves' own stone. */
@@ -329,6 +331,25 @@ export class WorldCaves {
     for (const e of this.list) if (e.cave && (e.cave.inside(me.x, me.z) || e.cave.inCamp(me.x, me.z))) return { dungeon: e.cave.planOf(me.x, me.z, yaw) };
     return null;
   }
+  /**
+   * What the walker has done in them, for the page to keep in the browser: by each cave's spot (where it was found, to the metre, which
+   * stays the same for a world), whether it was been to and its chest opened; by each pair, whether its deeps were walked and which of
+   * their chests were opened.
+   */
+  progress(): CaveProgress {
+    const key = (e: Entry) => `${Math.round(e.spot.x)},${Math.round(e.spot.z)}`;
+    return {
+      caves: Object.fromEntries(this.list.filter((e) => e.visited || e.opened).map((e) => [key(e), { visited: !!e.visited, opened: !!e.opened }])),
+      deeps: Object.fromEntries(this.pairs.filter((p) => p.walked || p.opened?.size).map((p) => [`${key(p.a)}|${key(p.b)}`, { walked: !!p.walked, opened: [...(p.opened ?? [])] }])),
+    };
+  }
+  /** What was kept: given before the caves are built, their chests are opened as they are built (`update`, `buildDeeps`). */
+  restore(kept: CaveProgress): void {
+    const key = (e: Entry) => `${Math.round(e.spot.x)},${Math.round(e.spot.z)}`;
+    for (const e of this.list) { const k = kept.caves?.[key(e)]; if (k) { e.visited = !!k.visited; e.opened = !!k.opened; } }
+    for (const p of this.pairs) { const k = kept.deeps?.[`${key(p.a)}|${key(p.b)}`]; if (k) { p.walked = !!k.walked; if (Array.isArray(k.opened) && k.opened.length) p.opened = new Set(k.opened); } }
+  }
+
   /** What the world's map shows of them: every cave by its mouth (or its spot, not yet laid), whether visited and its chest opened; and the way through the deeps walked. */
   marks(): { caves: { x: number; z: number; visited: boolean; opened: boolean }[]; deeps: [number, number][][] } {
     return {

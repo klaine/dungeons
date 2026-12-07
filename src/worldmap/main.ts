@@ -50,8 +50,10 @@ function drawBuilt(which: KeptSite[] = built): void {
   for (const b of which) { const fp = printOf(b); if (fp) drawFootprint(ctx, fp, (x, z) => [k.X(x), k.Z(z)], { ink: '#9a2a1c', scale: 0.9 }); }
 }
 
-/** The way to a place in the game. (After a `#`, which a page shown inside another keeps where it may not keep a `?`.) */
-const gameHref = (seed: string, q: { kind: string; n: number }) => `${pageOf('game', './index.html')}#${new URLSearchParams({ world: seed, place: q.kind === 'coast' ? 'town' : q.kind, n: String(q.n) })}`;
+/** Into the world, at a place: the game, which opens on the world (`index.html`). (After a `#`, which a page shown inside another keeps where it may not keep a `?`.) */
+const gameHref = (seed: string, q: { kind: string; n: number }) => `${pageOf('game', './index.html')}#${new URLSearchParams({ world: seed, at: `${q.kind}${q.n}` })}`;
+/** The place alone, built as one place is for making and checking it (`place.html`). */
+const aloneHref = (seed: string, q: { kind: string; n: number }) => `${pageOf('place', './place.html')}#${new URLSearchParams({ world: seed, place: q.kind === 'coast' ? 'town' : q.kind, n: String(q.n) })}`;
 
 /**
  * The place under the pointer on the ink map, for going there by clicking it (asked: "how do jump into any of the locations after
@@ -127,13 +129,12 @@ function listPlaces(seed: string): void {
     name.textContent = q.name;
     kind.textContent = `${KIND[q.kind]} ${q.n} · ${Math.round(q.y)} m`;
     const link = (text: string, href: string) => { const a = document.createElement('a'); a.textContent = text; a.href = href; return a; };
-    // (After a `#`, which a page shown inside another keeps where it may not keep a `?`; both pages read it. Where the game and the walk
-    // are, a page may say in its head, as the published copy does, where they are not the usual files.)
-    const walk = new URLSearchParams({ world: seed, at: `${q.kind}${q.n}` });
+    // (After a `#`, which a page shown inside another keeps where it may not keep a `?`; both pages read it. Where the game and one place
+    // alone are, a page may say in its head, as the published copy does, where they are not the usual files.)
     // (Built beforehand, or not to be: said beside its kind.)
     const done = built.some((b) => b.kind === q.kind && b.n === q.n), why = failed.get(`${q.kind}${q.n}`), note = document.createElement('span');
     if (done || why) { note.className = done ? 'built' : 'built failed'; note.textContent = done ? 'built' : 'could not be built'; if (why) note.title = why; }
-    card.append(name, kind, note, document.createElement('br'), link('Go there', gameHref(seed, q)), link('Walk the land', `${pageOf('walk', './walk.html')}#${walk}`));
+    card.append(name, kind, note, document.createElement('br'), link('Go there', gameHref(seed, q)), link('Alone', aloneHref(seed, q)));
     placesEl.append(card);
   }
 }

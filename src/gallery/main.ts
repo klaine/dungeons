@@ -35,7 +35,7 @@ function card(site: Site): HTMLElement {
   a.className = 'card';
   // (The settings go after a `#` as well, which a page shown inside another keeps when it is not handed its own `?`.)
   const query = `seed=${encodeURIComponent(site.seed)}&place=${site.island ? 'island' : site.mountain ? 'mountain' : 'valley'}`;
-  a.href = `./?${query}#${query}`;
+  a.href = `./place.html?${query}#${query}`;
   const canvas = document.createElement('canvas');
   // The whole plan, as a referee would see it: nothing is hidden in the gallery.
   drawPlan(canvas, site, {

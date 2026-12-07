@@ -1,6 +1,7 @@
 import { gradeLine, gradeNetwork, layRoute, legTo, NetLine, networkLines, townValleyRoutes, wayClimb, wayOf, WorldRoute } from '../core/route';
 import { PATH_HALF, WAY } from '../core/way';
 import { World, worldSteps, worldTile } from '../core/world';
+import { gradeRivers } from '../core/river';
 import { worldData } from '../worldmap/worldData';
 
 /**
@@ -37,7 +38,9 @@ self.onmessage = (e: MessageEvent) => {
     // The world's ways joining its places, every one graded on the land at a metre, for the walk page to cut into its squares.
     net = base = networkLines(w);
     const ways = gradeNetwork(w, net);
-    self.postMessage({ type: 'ways', lines: net.map((n) => ({ kind: n.kind, to: n.to })), ways });
+    // (And its rivers' beds and water, graded on the same land: `river.ts`.)
+    const rivers = m.rivers === false ? [] : gradeRivers(w);
+    self.postMessage({ type: 'ways', lines: net.map((n) => ({ kind: n.kind, to: n.to })), ways, rivers });
   } else if (m.type === 'leg' && w) {
     // A leg from a place's own arrival to the nearest way laid (a castle's valley, once laid out, from where its road begins).
     // (Onto the network as laid at first, not other places' legs: so that it is the line the places' worker clears through the place.)

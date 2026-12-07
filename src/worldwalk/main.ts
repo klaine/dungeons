@@ -2,7 +2,7 @@ import { BufferAttribute, InstancedMesh, Material, Mesh, PerspectiveCamera, Ring
 import { MeshStandardNodeMaterial, WebGPURenderer } from 'three/webgpu';
 import { QUALITY, qualityChosen, textureRoom } from '../render/air';
 import { Hour, Site, SKIES } from '../core/site';
-import { trackField, Way, WAY_REACH, WayIndex } from '../core/way';
+import { alongWay, trackField, Way, WAY_REACH, WayIndex } from '../core/way';
 import { siteFrame, toWorld } from '../core/worldLand';
 import { FINE, FineSquare, holeAt, insideSquares, SQUARE, squareCount, squareOrigin, TileData, TileGrid, tilesFor, wayThroughHoles } from '../core/stream';
 import { HeightField } from '../core/terrain';
@@ -16,16 +16,19 @@ import { farUniforms, groundUniforms, nearEyeUniforms, setPaving, snowUniforms }
 import { worldMapOf, WorldData as HandedWorld } from '../worldmap/worldData';
 import { Player } from '../app/player';
 import { WorldColliders } from './body';
-import { lightLamps, WorldPlaces } from './places';
+import { lightLamps, PlaceState, WorldPlaces } from './places';
 import type { GameUi } from '../app/game';
 import { SEA_RING, WorldSea } from './worldSea';
+import { WorldWater } from './worldWater';
 import { SunPicture } from '../render/sunShadow';
 import { RouteReply, RouteWalk } from './routeMode';
+import { intoSite } from '../render/placePack';
+import { playthrough } from '../app/playthrough';
 import { WalkTouch } from './touch';
 import { Ferry, PlacePlan, Rider, WalkMap } from './travel';
 import { Sound, Surface } from '../app/sound';
 import { caveSpots, inCaveHole, nearCave } from '../core/cave';
-import { UNDER_LAYER, WorldCaves } from './caves';
+import { CaveProgress, UNDER_LAYER, WorldCaves } from './caves';
 
 /**
  * A walk over a world's land at a metre, streamed in (`docs/06-world.md`), drawn as the game draws:
@@ -80,8 +83,21 @@ const NEAR_FAR = Math.max(FINE_DROP + 250, Number(params.get('nearfar')) || 520)
  */
 const LOW = 32, GRASS = 90, FAR_TREES = 1800, BEYOND = 6;
 const WHOLE = treeLevels.uNear.value.y + treeLevels.uSoft.value + BEYOND, SIMPLE_FROM = treeLevels.uNear.value.x - treeLevels.uSoft.value - BEYOND, MID = treeLevels.uFar.value.y + treeLevels.uSoft.value + BEYOND;
-const hour: Hour = (params.get('hour') as Hour) in SKIES ? (params.get('hour') as Hour) : 'morning';
-const season: Season = (['spring', 'summer', 'autumn'] as const).find((s) => s === params.get('season')) ?? 'summer';
+/** The route page, one way walked in a corridor (`lab/route.html`), rather than the world as the game. */
+const routePage = document.body.dataset.walk === 'route';
+/**
+ * The air as chosen on the page's own menu (`#weatherMenu`): the hour, the season and the weather, kept in the browser for every
+ * world (`dungeons.air`), and read wherever the address does not say. (Not on the route page, which keeps to what its address says.)
+ */
+const AIR = 'dungeons.air';
+const keptAir: Record<string, string> = routePage ? {} : (() => { try { const k = JSON.parse(localStorage.getItem(AIR) ?? '{}'); return k && typeof k === 'object' ? k : {}; } catch { return {}; } })();
+const air = (key: string): string | null => params.get(key) ?? keptAir[key] ?? null;
+const keepAir = (key: string, value: string | null) => {
+  if (value === null) delete keptAir[key]; else keptAir[key] = value;
+  try { localStorage.setItem(AIR, JSON.stringify(keptAir)); } catch { /* (not kept: a private window, or a page shown inside another) */ }
+};
+const hour: Hour = (air('hour') as Hour) in SKIES ? (air('hour') as Hour) : 'morning';
+const season: Season = (['spring', 'summer', 'autumn'] as const).find((s) => s === air('season')) ?? 'summer';
 
 interface WorldData { plan: { seed: string; n: number; hx: number; hz: number }; name: string; places: WorldPlace[]; field: HeightField; cover: Uint8Array; sea: Uint8Array; grid: TileGrid }
 interface Sq {
@@ -92,6 +108,8 @@ interface Sq {
   farMesh: Mesh | null; farLevel: number; farTriangles: number; nearWanted: boolean; farWanted: boolean;
 }
 interface Part extends FineSquare { meshes: Mesh[] | null; level: number; triangles: number }
+/** The worlds offered on the page's menus. */
+const WORLDS = ['w0', 'w1', 'w2', 'w3', 'w4', 'w5'];
 const readFine = (): boolean => {
   if (params.has('fine')) return params.get('fine') !== '0';
   try { return localStorage.getItem('walk.fine') === '1'; } catch { return false; }
@@ -126,11 +144,40 @@ async function start(): Promise<void> {
   // (The route page's own world, where its body names one: the world with the shortest way from a town to a valley head found.)
   const seed = named || params.get('world') || document.body.dataset.world || 'w2', sz = (params.get('size') ?? '').split('x').map(Number);
   const size = sz.length === 2 && sz.every((v) => v >= 2 && v <= 20) ? { x: sz[0] * 1000, z: sz[1] * 1000 } : undefined;
+  // ---- the opening card (`#intro`): which world, where the walker stands in it, how to move, how much detail. Up from the first moment,
+  // the world coming in behind it as it is made and the first place built; Begin (or a click on the world behind it) takes it away.
+  // Not on the route page, nor with `?nointro`.
+  // (Nor when the page was begun again for a new hour or season, where one stood: `#weatherMenu`, below.)
+  const again = (() => { try { const k = sessionStorage.getItem('dungeons.again') === '1'; sessionStorage.removeItem('dungeons.again'); return k; } catch { return false; } })();
+  const intro = !routePage && !params.has('nointro') && !again ? document.getElementById('intro') : null;
+  const introState = document.getElementById('introState'), beginButton = document.getElementById('begin') as HTMLButtonElement | null;
+  const introUp = () => !!intro && !intro.hidden;
+  if (intro) {
+    intro.hidden = false; document.body.classList.add('intro');
+    if (beginButton) beginButton.disabled = true;
+    const menu = document.getElementById('introWorld') as HTMLSelectElement | null;
+    if (menu) {
+      const list = WORLDS.includes(seed) ? WORLDS : [seed, ...WORLDS];
+      menu.innerHTML = list.map((s) => `<option value="${s}"${s === seed ? ' selected' : ''}>${s}</option>`).join('');
+      menu.addEventListener('change', () => { location.hash = menu.value; location.reload(); });
+    }
+    // (The level of detail, as the game keeps it, `dungeons.quality`: the page made again with it.)
+    const detail = document.getElementById('quality') as HTMLSelectElement | null;
+    if (detail) {
+      detail.value = qualityChosen(params);
+      detail.addEventListener('change', () => {
+        try { localStorage.setItem('dungeons.quality', detail.value); } catch { /* (for this visit only) */ }
+        const next = new URLSearchParams(location.search);
+        for (const k of ['quality', 'dpr', 'tex', 'clouds', 'ao', 'bloom']) next.delete(k);
+        if (next.toString() !== location.search.slice(1)) location.search = next.toString(); else location.reload();
+      });
+    }
+  }
   const worldWorker = new Worker(new URL('./worldWorker.ts', import.meta.url), { type: 'module' });
   const t0 = performance.now();
   const coming: Promise<WorldData> = new Promise((resolve) => {
     worldWorker.onmessage = (e) => {
-      if (e.data.type === 'progress') { hud.textContent = `${e.data.text}…`; return; }
+      if (e.data.type === 'progress') { hud.textContent = `${e.data.text}…`; if (introState) introState.textContent = `Making the world: ${String(e.data.text).toLowerCase()}…`; return; }
       const d = e.data.world, f = new HeightField(d.field.x0, d.field.z0, d.field.cell, d.field.nx, d.field.nz);
       f.data.set(d.field.data);
       resolve({ ...d, field: f });
@@ -145,8 +192,10 @@ async function start(): Promise<void> {
   // (The world's weather, as a place's is given: fair, the sky some four tenths cloud, heaped, unless the address says otherwise.)
   const clamp01 = (v: number) => Math.min(1, Math.max(0, v || 0));
   // (The haze as the game's by default, a half; and each place's own weather about it, unless the address asks for some: `easeLook`.)
-  const weather = { cloud: clamp01(num('cloud', 0.4)), layered: params.get('layered') === '1', mist: clamp01(num('mist', 0)), haze: clamp01(num('haze', 0.5)), rain: clamp01(num('rain', 0)) };
-  const weatherAsked = ['cloud', 'layered', 'mist', 'haze', 'rain'].some((k) => params.has(k));
+  const airNum = (key: string, fallback: number) => { const v = air(key); return v === null ? fallback : Number(v); };
+  const weather = { cloud: clamp01(airNum('cloud', 0.4)), layered: air('layered') === '1', mist: clamp01(airNum('mist', 0)), haze: clamp01(airNum('haze', 0.5)), rain: clamp01(airNum('rain', 0)) };
+  // (Asked for in the address, or chosen on the menu and kept: the same everywhere, rather than each place's own about it.)
+  let weatherAsked = ['cloud', 'layered', 'mist', 'haze', 'rain'].some((k) => air(k) !== null);
   // (The height over which it is winter on the world, metres, and how many metres over it winter comes in, patchy at first: see
   // `snowUniforms` below. How far into winter a height is, 0 to 1, for what grows: `winterAt`.)
   const snowLine = num('snowline', 500), SNOW_BAND = 60;
@@ -199,11 +248,11 @@ async function start(): Promise<void> {
   // The world's ways joining its places (`networkLines` in `route.ts`), every one graded on the land at a metre in the world's worker,
   // before any square is asked for, since each is made with the beds it crosses: its roads, tracks and paths, and a leg from each
   // coastal town; a castle's valley's leg once it is laid out (`onSite`, below). (`?ways=0` lays none.)
-  interface NetReply { lines: { kind: string; to?: string }[]; ways: Way[] }
+  interface NetReply { lines: { kind: string; to?: string }[]; ways: Way[]; rivers?: Way[] }
   let netReply: ((m: NetReply) => void) | null = null, onLeg: ((m: { to: string; way: Way | null }) => void) | null = null;
   // The route page: the way to walk, laid and graded in the world's worker, before any square is asked for, since each is made with its bed.
-  const game = document.querySelector<HTMLMetaElement>('meta[name="dungeons-game"]')?.content || './index.html';
-  const reply = document.body.dataset.walk === 'route'
+  const game = document.querySelector<HTMLMetaElement>('meta[name="dungeons-game"]')?.content || './place.html';
+  const reply = routePage
     ? await new Promise<RouteReply>((resolve) => { routeReply = resolve; hud.textContent = 'Laying the way…'; worldWorker.postMessage({ type: 'route', from: params.get('from'), to: params.get('to') }); })
     : null;
   const route = reply?.route && reply.way
@@ -211,7 +260,7 @@ async function start(): Promise<void> {
     : null;
   if (reply && !route) hud.textContent = 'This world has no way from a town to a valley head to walk.';
   const net = !route && !reply && params.get('ways') !== '0'
-    ? await new Promise<NetReply>((resolve) => { netReply = resolve; hud.textContent = 'Laying the ways…'; worldWorker.postMessage({ type: 'ways' }); })
+    ? await new Promise<NetReply>((resolve) => { netReply = resolve; hud.textContent = 'Laying the ways…'; worldWorker.postMessage({ type: 'ways', rivers: params.get('rivers') !== '0' }); })
     : null;
   /** A way as it was graded on the world's land, what place's leg it is if any, and the ground it reaches. */
   interface Laid { way: Way; to?: string; box: [number, number, number, number] }
@@ -221,10 +270,17 @@ async function start(): Promise<void> {
   let ways: Way[] = laid.map((l) => l.way), wayIxs = ways.map((w) => new WayIndex(w));
   /** Whether a stretch of ground is within reach of a way. */
   const waysAbout = (x0: number, z0: number, x1: number, z1: number) => ways.filter((_, k) => { const b = laid[k].box; return b[0] < x1 && b[2] > x0 && b[1] < z1 && b[3] > z0; });
+  // The world's rivers (`river.ts`): their beds cut into the squares as the ways' are, after the ways (`withRivers`: cut first, a road
+  // beside a river filled its channel; where a way crosses one, it goes through by a ford), and their water drawn (`WorldWater`,
+  // below). A cave's camp, levelled after both, is kept clear of their water. (`?rivers=0` lays none.)
+  const rivers = (net?.rivers ?? []).map((way) => { const ix = new WayIndex(way), b = boxOf(way), r = ix.reach - WAY_REACH; return { way, ix, box: [b[0] - r, b[1] - r, b[2] + r, b[3] + r] as Laid['box'] }; });
+  const riversAbout = (x0: number, z0: number, x1: number, z1: number) => rivers.filter((r) => r.box[0] < x1 && r.box[2] > x0 && r.box[1] < z1 && r.box[3] > z0).map((r) => r.way);
+  /** Whether a point is in a river's water or on its banks, within `by` of its bed's edge. */
+  const inRiver = (x: number, z: number, by: number) => { for (const r of rivers) { if (x < r.box[0] || x > r.box[2] || z < r.box[1] || z > r.box[3]) continue; const n = r.ix.near(x, z); if (n && n.d < alongWay(r.way, 'halves', n.at, r.way.half) + by) return true; } return false; };
   if (net) {
     // Their tracks and footpaths drawn by the ground's material; nothing growing on them, nor trees close beside them, as on the route page.
     trackAt = (x, z) => trackField(wayIxs, x, z);
-    const clearOf = (clear: number) => (x: number, z: number) => { for (const ix of wayIxs) { const n = ix.near(x, z); if (n && n.d < ix.way.half + clear) return COVER.shore; } return coverAt(x, z); };
+    const clearOf = (clear: number) => (x: number, z: number) => { for (const ix of wayIxs) { const n = ix.near(x, z); if (n && n.d < ix.way.half + clear) return COVER.shore; } return inRiver(x, z, clear) ? COVER.shore : coverAt(x, z); };
     growCover = clearOf(0.8); treeCover = clearOf(4);
   }
   if (route) {
@@ -275,7 +331,7 @@ async function start(): Promise<void> {
     const [x0, z0] = squareOrigin(grid, i, j), mx = x0 + SQUARE.size / 2, mz = z0 + SQUARE.size / 2;
     const holes = placesBuilt.holes().filter((h) => { const r = Math.hypot(h.hx, h.hz) + 600 + SQUARE.size; return Math.abs(mx - h.cx) < r && Math.abs(mz - h.cz) < r; });
     askedWith.set(key, caves?.sites.length ?? 0);
-    worker.w.postMessage({ i, j, seed: W.plan.n, grid, need, tiles: send, grounds, ways: waysAbout(x0, z0, x0 + SQUARE.size, z0 + SQUARE.size), holes, caves: cavesNear(x0, z0, SQUARE.size) });
+    worker.w.postMessage({ i, j, seed: W.plan.n, grid, need, tiles: send, grounds, ways: [...riversAbout(x0, z0, x0 + SQUARE.size, z0 + SQUARE.size), ...waysAbout(x0, z0, x0 + SQUARE.size, z0 + SQUARE.size)], holes, caves: cavesNear(x0, z0, SQUARE.size) });
   };
   /** Asks a worker to split a square into four at half a metre, from its own heights. */
   const requestFine = (sq: Sq) => {
@@ -387,7 +443,25 @@ async function start(): Promise<void> {
     const xz = spec.split(',').map(Number);
     return xz.length === 2 && xz.every(Number.isFinite) ? new Vector3(xz[0], 0, xz[1]) : new Vector3(W.places[0]?.x ?? 0, 0, W.places[0]?.z ?? 0);
   };
-  const startAt = place(params.get('at') ?? (W.places.find((q) => q.kind === 'valley') ? 'valley1' : `${W.places[0]?.kind ?? 'valley'}1`));
+  // ---- what is kept of this world in the browser (`dungeons.world.<seed>`): where the walker stood and which way it faced, the places
+  // reached, each place's game as it stands, and the caves been to and their chests opened. Written every two seconds and as the page is
+  // left, read here, so that a reload, or coming back another day, finds the world as it was left. `?fresh` forgets it first. (Not on
+  // the route page, which walks its way afresh every time.)
+  interface Kept { at?: number[]; inside?: boolean; reached?: string[]; places?: Record<string, PlaceState>; caves?: CaveProgress }
+  const keptKey = `dungeons.world.${seed}${size ? `.${size.x}x${size.z}` : ''}`, keeping = !routePage;
+  if (keeping && params.has('fresh')) try { localStorage.removeItem(keptKey); } catch { /* (nothing kept) */ }
+  const kept: Kept = keeping ? (() => { try { const k = JSON.parse(localStorage.getItem(keptKey) ?? '{}'); return k && typeof k === 'object' ? k : {}; } catch { return {}; } })() : {};
+  const keptAt = !params.has('at') && Array.isArray(kept.at) && kept.at.length === 5 && kept.at.every(Number.isFinite) ? kept.at : null;
+  // Where one stands first, unless the address or what was kept says: on the quay of the first harbour town, some steps in from its
+  // edge, facing the town with the sea at one's back. (In a town's frame the sea lies to +z; the frame is turned by `turn` into the world's.)
+  const quay = W.places.find((q) => q.kind === 'coast' && q.town);
+  const onQuay = quay?.town ? { x: quay.x + Math.sin(quay.town.turn) * 6, z: quay.z - Math.cos(quay.town.turn) * 6, yaw: -quay.town.turn } : null;
+  const startAt = params.has('at') ? place(params.get('at')!) : keptAt ? new Vector3(keptAt[0], keptAt[1], keptAt[2]) : onQuay ? new Vector3(onQuay.x, 0, onQuay.z) : place(W.places.find((q) => q.kind === 'valley') ? 'valley1' : `${W.places[0]?.kind ?? 'valley'}1`);
+  const startYaw = keptAt ? keptAt[3] : !params.has('at') && onQuay ? onQuay.yaw : 0, startPitch = keptAt ? keptAt[4] : -0.05;
+  /** The height the walker stood at when it was kept in a place: stood on again when the place is built (an upper floor, a quay). */
+  let standOn: { x: number; z: number; y: number } | null = keptAt && kept.inside ? { x: keptAt[0], z: keptAt[2], y: keptAt[1] } : null;
+  /** The place nearest a point, and how far off it is. */
+  const nearestPlace = (x: number, z: number) => W.places.reduce<{ q: WorldPlace | null; d: number }>((best, q) => { const d = Math.hypot(q.x - x, q.z - z); return d < best.d ? { q, d } : best; }, { q: null, d: Infinity });
   // The game's own body (`Player`): its pace, its weight, the steps it climbs and its jump, walking on the land as it is drawn and stopped
   // by the trunks of trees (`WorldColliders`: a patch of ground about it, made again as it goes). The first step of the world becoming
   // the game (`docs/06-world.md`, *The world as the game*); the walk had been a camera slid over the ground.
@@ -455,7 +529,10 @@ async function start(): Promise<void> {
       paved = town;
     }
   };
-  const placesBuilt = new WorldPlaces({ seed, size, scene, renderer, lamps: room >= 20, keep: params.get('keep') === '1', ui: gameUi, colliders, places: params.get('places') === '0' ? [] : W.places, hour, season, texSize: num('tex', quality.tex), winterAbove: snowLine, turf: materials.placeTurf, turfs: { island: materials.islandTurf, mountain: materials.mountainTurf }, sunDir: light.sunDir, atmosphere: light.atmosphere });
+  // (On a smaller machine, or at the lowest detail, one place standing at a time, the one before let go of as the next is built: some
+  // places are five to eight million triangles. `?most=` says how many.)
+  const small = ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) <= 4 || qualityChosen(params) === 'low' || matchMedia('(pointer: coarse)').matches;
+  const placesBuilt = new WorldPlaces({ seed, size, most: Math.max(1, num('most', small ? 1 : 2)), scene, renderer, lamps: room >= 20, keep: params.get('keep') === '1', ui: gameUi, colliders, places: params.get('places') === '0' ? [] : W.places, hour, season, texSize: num('tex', quality.tex), winterAbove: snowLine, turf: materials.placeTurf, turfs: { island: materials.islandTurf, mountain: materials.mountainTurf }, sunDir: light.sunDir, atmosphere: light.atmosphere });
   /** Where a square's triangles are left out, under a place standing in the world: only for a square that reaches into one. */
   const underPlace = (x0: number, z0: number, size: number) => {
     const near = placesBuilt.holes().some((h) => Math.hypot(Math.max(0, x0 - h.cx, h.cx - x0 - size), Math.max(0, z0 - h.cz, h.cz - z0 - size)) < Math.hypot(h.hx, h.hz));
@@ -468,6 +545,11 @@ async function start(): Promise<void> {
   // The game's own sea, about the walker, or a standing place's own (`WorldSea`).
   const worldSea = new WorldSea({ scene, atmosphere: light.atmosphere, field, hour, sheet: sea });
   placesBuilt.onSea = (d) => worldSea.override(d);
+  // The world's lakes, and its rivers near the walker (`WorldWater`).
+  const worldWater = new WorldWater({ scene, atmosphere: light.atmosphere, hour, lakes: (W as unknown as HandedWorld).lakes ?? [], rivers: rivers.map((r) => r.way), inside: (x, z, by) => placesBuilt.inside(x, z, -by) });
+  /** The level of a lake at a point (on the world's lattice), or nothing where there is none. */
+  const lakeAt = (x: number, z: number) => { const i = Math.round((x - field.x0) / field.cell), j = Math.round((z - field.z0) / field.cell), lake = (W as unknown as HandedWorld).lake; return lake && i >= 0 && j >= 0 && i < field.nx && j < field.nz ? lake[j * field.nx + i] : 0; };
+  if (kept.places) placesBuilt.restore(kept.places);
   /** The ways as drawn, graded again on the land as the places standing leave it (`wayThroughHoles`): those near a place, the rest as laid. */
   const regrade = () => {
     const holes = placesBuilt.holes();
@@ -500,7 +582,7 @@ async function start(): Promise<void> {
     const offPlaces = (x: number, z: number) => W.places.every((q) => Math.hypot(x - q.x, z - q.z) > (q.kind === 'valley' || q.kind === 'coast' ? 1100 : 800));
     // (And well inside the squares at a metre: one found past their edge, beside a way that ran to it, had no camp levelled before its
     // mouth nor hole cut behind it, and could not be walked into.)
-    const spots = caveSpots((x, z) => field.smoothAt(x, z), ways, (x, z) => dry(x, z) && offPlaces(x, z) && offWays(x, z, 2.5) && insideSquares(grid, x, z, 150), Math.max(0, num('caves', 8)));
+    const spots = caveSpots((x, z) => field.smoothAt(x, z), ways, (x, z) => dry(x, z) && offPlaces(x, z) && offWays(x, z, 2.5) && !inRiver(x, z, 8) && insideSquares(grid, x, z, 150), Math.max(0, num('caves', 8)));
     const spotMs = performance.now() - t0;
     const squareKey = (x: number, z: number) => `${Math.floor((x + grid.hx) / SQUARE.size)},${Math.floor((z + grid.hz) / SQUARE.size)}`;
     const landIn = (x0: number, z0: number, x1: number, z1: number) => {
@@ -511,8 +593,9 @@ async function start(): Promise<void> {
       scene, colliders, heightAt, landIn, seed: W.plan.seed, cover: worldLook.sward as [number, number, number], lattice: (x, z) => field.smoothAt(x, z),
       asked: (params.get('dungeon') ?? '').split(',').filter(Boolean),
       deepsSeed: params.get('deeps') ?? undefined,
-      open: (x, z) => dry(x, z) && !placesBuilt.inside(x, z, 30) && offWays(x, z, 2.5),
+      open: (x, z) => dry(x, z) && !placesBuilt.inside(x, z, 30) && offWays(x, z, 2.5) && !inRiver(x, z, 6),
     });
+    if (kept.caves) caves.restore(kept.caves);
     caves.onLaid = (_site, b) => remakeAbout(b[0], b[1], b[2], b[3]);
     caves.onBuilt = () => { light.redraw(); middleDirty = true; };
     console.log(`caves: ${spots.length} spots found beside the ways in ${spotMs.toFixed(0)} ms`);
@@ -541,6 +624,8 @@ async function start(): Promise<void> {
     // (The sun's shadow drawn again, near and in the finer picture, with the place in or out: drawn before it came, the near map kept
     // the shadow of what stood there then, a dark blot on a gable where nothing threw one.)
     middleDirty = true; light.redraw();
+    // (And the world's water laid again without what lies inside a place standing, or with it, the place gone.)
+    worldWater.stale();
     const r = Math.hypot(h.hx, h.hz) + 160, cx = h.cx, cz = h.cz, near = (x0: number, z0: number, s: number) => Math.hypot(Math.max(0, x0 - cx, cx - x0 - s), Math.max(0, z0 - cz, cz - z0 - s)) < r;
     for (const [k, sq] of squares) if (near(sq.x0, sq.z0, SQUARE.size)) {
       drop(sq.meshes ?? []); for (const q of sq.fine ?? []) drop(q.meshes ?? []); if (sq.farMesh) drop([sq.farMesh]);
@@ -557,9 +642,11 @@ async function start(): Promise<void> {
     regrade();
     landVersion++;
     // (A place come to stand where the walker is: stood on its ground, if that is over their feet, as on a town's quay.)
+    // (Or, coming back to where it was kept, on the floor it stood on then: the place was not there when the page began.)
     if (!player.flying && placesBuilt.inside(me.x, me.z)) {
-      const g = placesBuilt.groundAt(me.x, me.z, me.y + 3);
-      if (g !== null && g > me.y - 0.3) me.y = g + 0.02;
+      const was = standOn && Math.hypot(me.x - standOn.x, me.z - standOn.z) < 1.5 ? standOn.y : null, floor = was === null ? null : placesBuilt.groundAt(me.x, me.z, was + 1);
+      if (floor !== null && was !== null && Math.abs(floor - was) < 1.5) { me.y = floor + 0.02; standOn = null; }
+      else { const g = placesBuilt.groundAt(me.x, me.z, me.y + 3); if (g !== null && g > me.y - 0.3) me.y = g + 0.02; }
     }
   };
   const player = new Player(camera, canvas, colliders);
@@ -570,7 +657,7 @@ async function start(): Promise<void> {
   const EYE = 1.68, me = player.position, caveAhead = new Vector3();
   // ---- getting about (step 4): the world's ink map (`M`), a place clicked on gone to; the plan of the place one is in, in the corner;
   // riding the ways (`R`); and the ferry, the game's boat from a harbour to an island (`R` on the shore at either end).
-  const reached = new Set<string>();
+  const reached = new Set<string>(Array.isArray(kept.reached) ? kept.reached : []);
   const inkWorld = worldMapOf(W as unknown as HandedWorld);
   const walkMap = !route && inkWorld ? new WalkMap(inkWorld, {
     places: W.places, reached: () => reached,
@@ -598,6 +685,8 @@ async function start(): Promise<void> {
     // stand-in under it, and at a town's quay that was the harbour's floor.)
     const ground = (placesBuilt.inside(x, z) ? placesBuilt.groundAt(x, z, 5000) : null) ?? heightAt(x, z);
     player.place(new Vector3(x, Math.max(ground, player.flying ? 0 : -1e9) + lift, z), yawTo, pitchTo);
+    // (Dry where it is put: turned back from the sea, the walker would go to where it last stood dry before, at this height.)
+    dryX = x; dryZ = z;
   };
   // Where the walker may be: within the world; within the way's corridor on the route page; not out in the sea, which stops one at the
   // depth of a knee (flying, over it, but not under the water); and never under the ground, where land that has come in finer than it
@@ -611,8 +700,9 @@ async function start(): Promise<void> {
     // (Inside a place standing in the world its own ground and walls hold the body, and the way's corridor gives way to the place.)
     // (Its sea stops one as the world's does, at the depth of a knee, where it is open to the sky: off a quay, the body walked out along
     // the harbour's floor. Not in a cave under the sea's level, which has rock over it.)
+    // (What the feet stand on is looked for about the foot's middle: a jetty's blocks have joints, through which the sea's floor is seen.)
     if (placesBuilt.inside(p.x, p.z)) {
-      const sea = player.flying ? null : placesBuilt.seaAt(p.x, p.z), own = sea === null ? null : placesBuilt.groundAt(p.x, p.z, p.y + 1);
+      const sea = player.flying ? null : placesBuilt.seaAt(p.x, p.z), own = sea === null ? null : placesBuilt.floorUnder(p.x, p.z, p.y) ?? placesBuilt.groundAt(p.x, p.z, p.y + 1);
       const open = own !== null && Math.abs((placesBuilt.groundAt(p.x, p.z, 5000) ?? own) - own) < 0.05;
       if (sea !== null && own !== null && open && own < sea - 0.5) { p.x = dryX; p.z = dryZ; } else { dryX = p.x; dryZ = p.z; }
       return;
@@ -620,7 +710,12 @@ async function start(): Promise<void> {
     if (route) route.keepIn(p);
     const ground = heightAt(p.x, p.z);
     if (player.flying) { p.y = Math.max(p.y, Math.max(ground, 0) + 0.3); return; }
-    if (ground < -0.5) { p.x = dryX; p.z = dryZ; } else { dryX = p.x; dryZ = p.z; }
+    // (A lake stops one alike: its bed goes down under its level, as the sea's floor does.)
+    // (Not where the body stands on what a place has built out over the water beyond its land, the far end of an island's jetty, its
+    // floor above the depth of a knee.)
+    const lake = lakeAt(p.x, p.z), wet = ground < -0.5 || (lake > 0 && ground < lake - 0.5);
+    const deck = wet ? placesBuilt.floorUnder(p.x, p.z, p.y) : null;
+    if (wet && !(deck !== null && deck > Math.max(0, lake) - 0.5)) { p.x = dryX; p.z = dryZ; } else { dryX = p.x; dryZ = p.z; }
     // (The body's round foot stands at or over the ground on any slope; thirty centimetres under it, it has sunk.)
     const under = heightAt(p.x, p.z);
     if (p.y < under - 0.3 && !caves?.under(p.x, p.y, p.z)) p.y = under;
@@ -629,8 +724,7 @@ async function start(): Promise<void> {
   {
     const worlds = document.getElementById('worlds') as HTMLSelectElement | null, where = document.getElementById('where') as HTMLSelectElement | null;
     if (worlds) {
-      const list = ['w0', 'w1', 'w2', 'w3', 'w4', 'w5'];
-      if (!list.includes(seed)) list.unshift(seed);
+      const list = WORLDS.includes(seed) ? WORLDS : [seed, ...WORLDS];
       worlds.innerHTML = list.map((s) => `<option value="${s}"${s === seed ? ' selected' : ''}>World ${s}</option>`).join('');
       worlds.addEventListener('change', () => { location.hash = worlds.value; location.reload(); });
     }
@@ -645,15 +739,115 @@ async function start(): Promise<void> {
     else if (where) {
       const KIND: Record<string, string> = { island: 'island', valley: 'valley head', mountain: 'mountain top', coast: 'coastal town' };
       where.innerHTML = W.places.map((q) => `<option value="${q.kind}${q.n}">${q.name}, ${KIND[q.kind]}</option>`).join('');
-      const start = params.get('at') ?? '';
-      if (W.places.some((q) => `${q.kind}${q.n}` === start)) where.value = start;
+      const near = nearestPlace(startAt.x, startAt.z).q;
+      if (near) where.value = `${near.kind}${near.n}`;
       where.addEventListener('change', () => { const to = place(where.value); teleport(to.x, to.z); playAt(where.value); where.blur(); });
       playAt(where.value);
     } else playAt('');
   }
+  // (An address that asked for a place to stand at, or to begin afresh, asks it once: taken out of it now, so that a reload finds the
+  // walker where it was kept, not back at the place, nor everything forgotten again.)
+  if (!routePage && ['at', 'fresh'].some((k) => params.has(k))) {
+    const strip = (q: string) => { const u = new URLSearchParams(q); u.delete('at'); u.delete('fresh'); return u.toString(); };
+    const search = strip(location.search.slice(1)), hash = location.hash.includes('=') ? strip(location.hash.slice(1)) : location.hash.slice(1);
+    history.replaceState(null, '', `${location.pathname}${search ? `?${search}` : ''}${hash ? `#${hash}` : ''}`);
+  }
+  // The weather and the hour (`#weatherMenu`), as the game's own menu has them. The weather changes as one watches and is kept in the
+  // browser for every world (`dungeons.air`): the same everywhere once changed, until each place is given its own again, as at first
+  // (`easeLook`); rain and wind always the same everywhere. A new hour or season makes the world again: the page is begun again where
+  // the walker stands (kept, as it always is), without its card.
+  {
+    const panel = document.getElementById('weatherMenu'), button = document.getElementById('weather');
+    if (panel && button && !route) {
+      const field = (id: string) => document.getElementById(id) as HTMLInputElement, pick = (id: string) => document.getElementById(id) as HTMLSelectElement;
+      const own = field('wOwn'), wind = airNum('wind', 1);
+      vegetationUniforms.uWind.value = wind;
+      const fill = () => {
+        field('wCloud').value = String(weather.cloud); field('wMist').value = String(weather.mist); field('wHaze').value = String(weather.haze); field('wRain').value = String(weather.rain);
+        field('wWind').value = String(vegetationUniforms.uWind.value); pick('wForm').value = weather.layered ? 'layered' : 'heaped'; own.checked = !weatherAsked;
+        for (const id of ['wCloud', 'wMist', 'wHaze', 'wRain', 'wWind']) (panel.querySelector(`output[for=${id}]`) as HTMLOutputElement).value = Number(field(id).value).toFixed(2);
+      };
+      pick('wHour').value = hour; pick('wSeason').value = season;
+      fill();
+      const keepWeather = () => {
+        for (const k of ['cloud', 'mist', 'haze'] as const) keepAir(k, weatherAsked ? weather[k].toFixed(2) : null);
+        keepAir('layered', weatherAsked ? (weather.layered ? '1' : '0') : null);
+        keepAir('rain', weather.rain > 0 ? weather.rain.toFixed(2) : null);
+        keepAir('wind', vegetationUniforms.uWind.value !== 1 ? vegetationUniforms.uWind.value.toFixed(2) : null);
+      };
+      const change = (e: Event) => {
+        const id = (e.target as HTMLElement).id;
+        if (id === 'wOwn' && own.checked) Object.assign(weather, { cloud: 0.4, layered: false, mist: 0, haze: 0.5 });
+        else if (['wCloud', 'wMist', 'wHaze', 'wForm'].includes(id)) {
+          weather.cloud = Number(field('wCloud').value); weather.mist = Number(field('wMist').value); weather.haze = Number(field('wHaze').value); weather.layered = pick('wForm').value === 'layered';
+          own.checked = false;
+        }
+        weather.rain = Number(field('wRain').value); vegetationUniforms.uWind.value = Number(field('wWind').value);
+        weatherAsked = !own.checked;
+        // (Each place's own eased in again from the next look about, `easeLook`; or this weather everywhere, now.)
+        if (weatherAsked) light.setWeather({ ...weather }, 0); else lookAt = -1e9;
+        keepWeather(); fill();
+      };
+      for (const id of ['wCloud', 'wMist', 'wHaze', 'wRain', 'wWind', 'wForm', 'wOwn']) document.getElementById(id)!.addEventListener('input', change);
+      const remake = (key: 'hour' | 'season', value: string) => {
+        keepAir(key, value);
+        markOpen(); keepNow();
+        try { sessionStorage.setItem('dungeons.again', '1'); } catch { /* (the card shown again) */ }
+        // (Without the hour or season in the address, which would win over what is kept.)
+        const strip = (q: string) => { const u = new URLSearchParams(q); u.delete('hour'); u.delete('season'); return u.toString(); };
+        const search = strip(location.search.slice(1)), hash = location.hash.includes('=') ? strip(location.hash.slice(1)) : location.hash.slice(1);
+        history.replaceState(null, '', `${location.pathname}${search ? `?${search}` : ''}${hash ? `#${hash}` : ''}`);
+        location.reload();
+      };
+      pick('wHour').addEventListener('change', () => remake('hour', pick('wHour').value));
+      pick('wSeason').addEventListener('change', () => remake('season', pick('wSeason').value));
+      // (Under the menus, however many rows they have wrapped into.)
+      button.addEventListener('click', () => { panel.hidden = !panel.hidden; panel.style.top = `${Math.round((document.getElementById('menus')?.getBoundingClientRect().bottom ?? 48) + 6)}px`; button.blur(); });
+    }
+  }
+  // The opening card, now that the world is made: its name, where one stands in it, and Begin.
+  if (intro) {
+    const count = (kind: WorldPlace['kind'], one: string, many: string) => { const n = W.places.filter((q) => q.kind === kind).length; return n ? `${n === 1 ? 'one' : n} ${n === 1 ? one : many}` : ''; };
+    const holds = [count('coast', 'harbour town', 'harbour towns'), count('valley', 'house at the head of a glen', 'houses at the heads of glens'), count('island', 'house on an island', 'houses on islands'), count('mountain', 'hospice on a mountain top', 'hospices on mountain tops')].filter(Boolean);
+    const country = `The country has ${holds.length > 1 ? `${holds.slice(0, -1).join(', ')} and ${holds[holds.length - 1]}` : holds[0] ?? 'no places yet'}, and caves in its hills.`;
+    const { q: near, d } = nearestPlace(startAt.x, startAt.z), KIND: Record<string, string> = { island: 'an island', valley: 'a valley head', mountain: 'a mountain top', coast: 'a harbour town' };
+    const where = !near ? '' : d < 400 ? `at ${near.name}, ${KIND[near.kind]}` : `${(d / 1000).toFixed(1)} kilometres from ${near.name}, ${KIND[near.kind]}`;
+    const text = keptAt ? `You are back where you left off, ${where}. You have reached ${reached.size} of the country's ${W.places.length} places.`
+      : !params.has('at') && onQuay && quay ? `You stand on the quay of ${quay.name}, a harbour town, the sea at your back. ${country}`
+      : `You stand ${where}. ${country}`;
+    document.getElementById('introName')!.textContent = `The Country of ${W.name}`;
+    document.getElementById('introText')!.textContent = text;
+    const close = () => { if (!introUp()) return; intro.hidden = true; document.body.classList.remove('intro'); sound.start(); };
+    beginButton?.addEventListener('click', () => { close(); if (!matchMedia('(pointer: coarse)').matches) canvas.requestPointerLock?.(); });
+    // (A click on the world behind the card begins too: it takes the pointer, as clicking to look about does.)
+    document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement === canvas) close(); });
+    // (And what was kept may be forgotten, to begin again on the quay.)
+    const afresh = document.getElementById('afresh');
+    if (afresh && (keptAt || reached.size)) {
+      afresh.hidden = false;
+      afresh.addEventListener('click', (e) => { e.preventDefault(); keepingOn = false; try { localStorage.removeItem(keptKey); } catch { /* (nothing kept) */ } location.hash = seed; location.reload(); });
+    }
+    if (beginButton) { beginButton.disabled = false; beginButton.focus(); }
+  }
+  // Keeping (see `Kept`, above): where the walker stands, out on the land or in a place, not in a cave or the deeps (where it is kept
+  // standing at the last spot it stood in the open), nor aboard the ferry; on the ground under it if flying.
+  let keepingOn = keeping, keptWhen = 0, openAt: number[] | null = keptAt, openInside = !!standOn;
+  const keepNow = () => {
+    if (!keepingOn) return;
+    const rec: Kept = { at: openAt ?? undefined, inside: openInside, reached: [...reached], places: placesBuilt.states(), caves: caves?.progress() };
+    try { localStorage.setItem(keptKey, JSON.stringify(rec)); } catch { /* (not kept: a private window, or the browser's room full) */ }
+  };
+  const markOpen = () => {
+    if (buried || ferry.sailing || caves?.under(me.x, me.y, me.z)) return;
+    if (standOn) { if (Math.hypot(me.x - standOn.x, me.z - standOn.z) < 1.5) return; standOn = null; }
+    openAt = [me.x, player.flying ? heightAt(me.x, me.z) : me.y, me.z, player.yaw, player.pitch].map((v) => Math.round(v * 100) / 100);
+    openInside = !player.flying && placesBuilt.inside(me.x, me.z);
+  };
+  addEventListener('pagehide', () => { markOpen(); keepNow(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { markOpen(); keepNow(); } });
   let placeIndex = 0;
   if (params.has('fly')) player.fly(true);
-  if (route) { const at = route.start(); dryX = at.x; dryZ = at.z; teleport(at.x, at.z, at.yaw, -0.05); } else teleport(startAt.x, startAt.z, 0, -0.05);
+  if (route) { const at = route.start(); dryX = at.x; dryZ = at.z; teleport(at.x, at.z, at.yaw, -0.05); } else teleport(startAt.x, startAt.z, startYaw, startPitch);
   const nextPlace = () => {
     // (On the route page there is only the way: no going on to other places.)
     if (!W.places.length || route) return;
@@ -768,6 +962,14 @@ async function start(): Promise<void> {
     carried: () => ({ riding: rider.riding, sailing: ferry.sailing }),
     /** The ways drawn: what place's leg each is, if any, how broad, and its points (as graded through the places standing). */
     ways: () => ways.map((w, k) => ({ to: laid[k]?.to, half: w.half, points: w.points, heights: w.heights })),
+    /** The world's water drawn: how many lakes, stretches of river and points along them; and the rivers' beds laid. */
+    water: () => {
+      // (And the nearest point of a river to the walker: where it is, its water's surface and its bed.)
+      let near: { x: number; z: number; surface: number; bed: number; d: number } | null = null;
+      for (const r of rivers) r.way.points.forEach(([x, z], k) => { const d = Math.hypot(x - me.x, z - me.z); if (!near || d < near.d) near = { x, z, surface: r.way.surface![k], bed: r.way.heights[k], d }; });
+      const lakes = (W as unknown as HandedWorld).lakes ?? [], lake = lakes.reduce<(typeof lakes)[number] | null>((b, l) => (!b || Math.hypot(l.x - me.x, l.z - me.z) < Math.hypot(b.x - me.x, b.z - me.z) ? l : b), null);
+      return { shown: worldWater.shown, beds: rivers.length, bedPoints: rivers.reduce((n, r) => n + r.way.points.length, 0), near, lake: lake && { x: lake.x, z: lake.z, level: lake.level, d: Math.hypot(lake.x - me.x, lake.z - me.z) } };
+    },
     /** The places standing in the world, and how they came in. */
     places: () => ({ status: placesBuilt.status, built: placesBuilt.report() }),
     /** On the route page: opens or closes the ink map of the stretch. */
@@ -798,6 +1000,42 @@ async function start(): Promise<void> {
     },
     /** The way from cave `n`'s camp to its chest, as points, once it is built. */
     caveWay: (n: number) => caves?.wayToChest(n) ?? null,
+    /** Whether place `spec` stands in the world with its game, to be played. */
+    playable: (spec: string) => !!placesBuilt.playOf(spec),
+    /**
+     * Plays place `spec` through where it stands in the world, as the game's own check plays one alone (`playthrough`): from where its
+     * player arrives, along its track, then room by room to its heart, with the walker's body on the world's land and the place's own.
+     */
+    playthrough: (spec: string) => {
+      const p = placesBuilt.playOf(spec);
+      if (!p) return { won: false, log: [`${spec} does not stand in the world with its game`] };
+      const f = p.frame, first = p.site.places[p.site.start];
+      if (player.flying) { player.fly(false); touch.flying(false); }
+      if (rider.riding) rider.stop();
+      const s = p.arrival.spawn, [sx, sz] = toWorld(f, s ? s[0] : (first.x0 + first.x1) / 2, s ? s[2] : (first.z0 + first.z1) / 2);
+      colliders.follow(sx, sz, landVersion);
+      // (At the eye the game's player arrives at, as the game puts it there: an island's at the far end of its jetty, out over the sea
+      // beyond the place's land, where the place's ground is not looked for and the world's is the sea's floor.)
+      const eye = s ? s[1] + p.dy : (placesBuilt.groundAt(sx, sz, first.floor + p.dy + 2) ?? heightAt(sx, sz)) + EYE;
+      player.place(new Vector3(sx, eye, sz), player.yaw, 0);
+      // (Dry where it arrives: put back, it would go to wherever the walker last stood dry before.)
+      dryX = sx; dryZ = sz;
+      let clock = performance.now() / 1000;
+      return playthrough({
+        site: p.site, game: p.game, anchors: p.anchors,
+        at: () => { const [x, z] = intoSite(f, me.x, me.z); return { x, y: me.y - p.dy, z }; },
+        step: (tx, tz, side) => {
+          const [wx, wz] = toWorld(f, tx, tz);
+          player.yaw = Math.atan2(-(wx - me.x), -(wz - me.z));
+          player.analog.set(side, side ? -0.3 : -1);
+          colliders.follow(me.x, me.z, landVersion);
+          player.update(1 / 60);
+          p.rules(me, 1 / 60, (clock += 1 / 60));
+        },
+        rules: () => p.rules(me, 1 / 60, (clock += 1 / 60)),
+        stop: () => player.analog.set(0, 0),
+      }, p.arrival.track);
+    },
     /** Goes to a place by its kind and number: `valley1`, `island2`, `mountain3`. */
     to: (spec: string) => { const p = place(spec); teleport(p.x, p.z); },
     /** Puts the walker at `x`, `z`, the eye `y` over the ground there (as tall as one stands, unless given), facing `yaw` and looking `pitch`, flying or not. */
@@ -876,7 +1114,8 @@ async function start(): Promise<void> {
     {
       // The sound: out of doors or under a roof; what is underfoot (the sea, a room's floor, a way's earth, grass); the sea heard along the
       // shore, as near as it is (looked for a few times a second); no steps while carried.
-      const roofed = placesBuilt.roofed(me.x, me.y, me.z), wading = !player.flying && me.y < 0.3 && !placesBuilt.inside(me.x, me.z);
+      const roofed = placesBuilt.roofed(me.x, me.y, me.z), lake = lakeAt(me.x, me.z);
+      const wading = !player.flying && !placesBuilt.inside(me.x, me.z) && (me.y < Math.max(0, lake) + 0.3 || inRiver(me.x, me.z, 0));
       if (now - shoreAt > 500) {
         shoreAt = now;
         let d = Infinity;
@@ -900,6 +1139,7 @@ async function start(): Promise<void> {
     nearEyeUniforms.uNearEye.value.set(camera.position.x, camera.position.z, NEAR_FAR, NEAR_BAND);
     easeLook(now);
     worldSea.update(me, now / 1000);
+    worldWater.update(me, now / 1000, camera, renderer.getDrawingBufferSize(drawn).y);
     const groundY = heightAt(me.x, me.z);
     // Streaming: ask for what is near and missing, nearest first; let go of what is far.
     const wanted = [...squaresWanted()].map((k) => { const [i, j] = k.split(',').map(Number); return { k, i, j, d: distTo(i, j) }; }).sort((a, b) => a.d - b.d);
@@ -1047,9 +1287,12 @@ async function start(): Promise<void> {
         spellAt = now; spellFrames = 0;
       }
     }
+    if (keepingOn && now - keptWhen > 2000) { keptWhen = now; markOpen(); keepNow(); }
     if (now - shown > 250) {
       shown = now;
       const st = stats();
+      // (The card's line: how the first place is coming, or the land.)
+      if (introUp() && introState) introState.textContent = placesBuilt.status || (st.pending || !st.squares ? `The land coming in: ${st.squares} squares…` : 'The land is in.');
       if (route) { route.drawMap(me, player.yaw); route.markArrival(); route.drawInkWalker(me, player.yaw); }
       hud.textContent = (route ? `${route.lines().join('\n')}\n` : '') + (placesBuilt.status ? `${placesBuilt.status}\n` : '') + (route ? '\n' : '') + `${W.name}: world made in ${(worldMs / 1000).toFixed(0)} s · ${hour}, ${season}\n` +
         `frame ${st.frameMs.toFixed(1)} ms${ratio < fullRatio - 0.01 ? ` at ${ratio.toFixed(2)}×` : ''} · drawn ${st.drawnTriangles.toLocaleString()} triangles\n` +

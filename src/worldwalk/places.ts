@@ -53,6 +53,23 @@ const NEAR = 1500, FAR = 2300;
  * that one is in and is well further off than it, `YIELD` metres, so that walking between two the two are not built by turns.)
  */
 const MOST = 2, YIELD = 300;
+/**
+ * Where under the body's foot a floor is looked for (`floorUnder`): its middle and four points six centimetres about it. Enough to
+ * bridge the joints between a stone jetty's blocks, some seven centimetres, one of which runs down its middle wherever a course is two
+ * blocks across, as the way along it does; and too little for the body to slip off a quay's edge (its foot's radius is 0.28) before
+ * the sea's rule turns it back, as one looking further out let it, into the quay's stone, to fall through it.
+ */
+const FOOT: [number, number][] = [[0, 0], [0.06, 0], [-0.06, 0], [0, 0.06], [0, -0.06]];
+
+/**
+ * How a place's game stands: the keys held, the rooms found, the doors opened (by the way they stand in), the keys and finds taken, the
+ * levers thrown, the hidden relic found, and whether its heart was reached. Plain lists, to be kept in the browser as they are.
+ */
+export interface PlaceState { keys: string[]; visited: number[]; open: number[]; taken: string[]; thrown: number[]; won: boolean; found?: number[]; secret?: boolean }
+const stateOf = (g: Game): PlaceState => ({
+  keys: [...g.keys], visited: [...g.visited], open: g.doors.filter((d) => d.open).map((d) => d.desc.way), taken: g.things.filter((t) => t.taken).map((t) => t.item.key),
+  thrown: g.levers.filter((l) => l.thrown).map((l) => l.lever.opens), won: g.won, found: g.finds.flatMap((f, k) => (f.taken ? [k] : [])), secret: g.foundSecret,
+});
 /** The kinds of place built into the world. (A mountain top's sea of cloud under it is not drawn: in a world it would lie over all of it.) */
 const KINDS: WorldPlace['kind'][] = ['valley', 'coast', 'island', 'mountain'];
 /** How light each kind of surface is on the whole, for the bake (as the game has it). */
@@ -112,7 +129,7 @@ export class WorldPlaces {
   onSea: ((sea: SeaDesc | null) => void) | null = null;
   private t0 = performance.now();
 
-  constructor(private readonly o: { seed: string; size?: { x: number; z: number }; scene: Scene; renderer: WebGPURenderer; lamps?: boolean; keep?: boolean; ui?: (place: string) => GameUi; colliders: WorldColliders; places: WorldPlace[]; hour: Hour; season: string; winterAbove?: number; texSize: number; turf: Material; turfs?: Partial<Record<WorldPlace['kind'], Material>>; sunDir: Vector3; atmosphere: Atmosphere }) {
+  constructor(private readonly o: { seed: string; size?: { x: number; z: number }; most?: number; scene: Scene; renderer: WebGPURenderer; lamps?: boolean; keep?: boolean; ui?: (place: string) => GameUi; colliders: WorldColliders; places: WorldPlace[]; hour: Hour; season: string; winterAbove?: number; texSize: number; turf: Material; turfs?: Partial<Record<WorldPlace['kind'], Material>>; sunDir: Vector3; atmosphere: Atmosphere }) {
     this.shelf = worldShelf(o.seed);
   }
 
@@ -120,8 +137,33 @@ export class WorldPlaces {
   holes(): Hole[] { return [...this.built.values()].filter((b) => b.todo.length === 0).map((b) => b.pack.hole); }
   /** Whether a point lies inside a place standing in the world (so that its own land, not the world's, is under it). */
   inside(x: number, z: number, by = 0): boolean { for (const b of this.built.values()) if (b.todo.length === 0 && holeAt(b.pack.hole, x, z).out < -by) return true; return false; }
-  /** How each place's game stood when the place was last let go of, by place. */
-  private readonly games = new Map<string, { keys: string[]; visited: number[]; open: number[]; taken: string[]; thrown: number[]; won: boolean }>();
+  /** How each place's game stood when the place was last let go of (or as it was kept in the browser, `restore`), by place. */
+  private readonly games = new Map<string, PlaceState>();
+  /**
+   * How every place's game stands: those let go of as they were left, those standing as they are now. For the page to keep in the
+   * browser, so that a reload, or coming back another day, finds the doors as they were opened and the keys still held.
+   */
+  states(): Record<string, PlaceState> {
+    const out: Record<string, PlaceState> = Object.fromEntries(this.games);
+    for (const [spec, b] of this.built) if (b.play) out[spec] = stateOf(b.play.game);
+    return out;
+  }
+  /**
+   * For a script playing a place through (`playthrough`): its game, its plan, what is kept in its rooms, its arrival, and its frame;
+   * and a step of its rules with the walker where it is now. Nothing until it stands with its game.
+   */
+  playOf(spec: string): { game: Game; site: PlaceGame['site']; anchors: Map<number, Vector3>; arrival: PlaceGame['arrival']; frame: SiteFrame; dy: number; rules(me: Vector3, dt: number, t: number): void } | null {
+    const b = this.built.get(spec), play = b?.play;
+    // (Not until it stands whole: its game comes before the last of its meshes, and till then nothing of it holds the body, which falls.)
+    if (!b || !play || b.todo.length) return null;
+    const g = b.pack.game, f = b.pack.life.frame;
+    return {
+      game: play.game, site: g.site, anchors: new Map(g.anchors.map(([id, x, y, z]) => [id, new Vector3(x, y, z)])), arrival: g.arrival, frame: f, dy: play.frame.dy,
+      rules: (me, dt, t) => { const [sx, sz] = intoSite(f, me.x, me.z); play.proxy.position.set(sx, me.y - play.frame.dy, sz); play.game.update(dt, t); },
+    };
+  }
+  /** Games as they were kept: each place's goes on from there when it is built (`playing`). */
+  restore(states: Record<string, PlaceState>): void { for (const [spec, st] of Object.entries(states)) if (st && Array.isArray(st.keys)) this.games.set(spec, st); }
   /** The sites laid out, by place (`valley1`): for the plan of the place one is in. */
   readonly sites = new Map<string, Site>();
   /** The place standing whose land a point is in: which it is, its site and frame, and its game, if it has one. */
@@ -147,6 +189,20 @@ export class WorldPlaces {
     const ray = new Ray(new Vector3(x, from, z), new Vector3(0, -1, 0));
     for (const b of this.built.values()) if (b.todo.length === 0 && holeAt(b.pack.hole, x, z).out < 0) { const hit = b.bvh.raycastFirst(ray, DoubleSide); if (hit) return hit.point.y; }
     return null;
+  }
+  /**
+   * The floor of what a place standing has built that the body stands on at a point, within a step under its feet (`feet`), wherever
+   * it lies: inside the place's land, or out over the water beyond it, as the far end of an island's jetty is, where the world's own
+   * ground is the sea's floor. Looked for about the middle of the body's foot, not under its middle alone: a jetty is laid in blocks
+   * with joints between them, through which a single ray sees the sea's floor while the foot stands on the blocks (`FOOT`). Or none.
+   */
+  floorUnder(x: number, z: number, feet: number): number | null {
+    let best: number | null = null;
+    for (const [dx, dz] of FOOT) {
+      const ray = new Ray(new Vector3(x + dx, feet + 0.6, z + dz), new Vector3(0, -1, 0));
+      for (const b of this.built.values()) if (b.todo.length === 0) { const hit = b.bvh.raycastFirst(ray, DoubleSide); if (hit && hit.point.y > feet - 1.2 && (best === null || hit.point.y > best)) best = hit.point.y; }
+    }
+    return best;
   }
   /** The level of the sea of a place standing at a point (a town's, an island's), or none. */
   seaAt(x: number, z: number): number | null {
@@ -214,7 +270,7 @@ export class WorldPlaces {
       if (!KINDS.includes(q.kind) || this.asked.has(spec)) continue;
       if (d < best) { best = d; want = q; }
     }
-    if (want && this.asked.size >= MOST) {
+    if (want && this.asked.size >= (this.o.most ?? MOST)) {
       let far: [string, Built] | null = null, farOff = -1;
       for (const [spec, b] of this.built) { const d = Math.hypot(b.place.x - me.x, b.place.z - me.z); if (d > farOff) { farOff = d; far = [spec, b]; } }
       if (far && this.built.size >= this.asked.size && far[1].todo.length === 0 && farOff > best + YIELD) this.letGo(far[0], far[1]);
@@ -435,6 +491,8 @@ export class WorldPlaces {
       for (const d of game.doors) if (was.open.includes(d.desc.way)) { d.open = true; d.blocker.active = false; d.angle = 1; if (d.gate) d.group.position.y = d.desc.hinge.y + d.desc.spring + d.desc.halfWidth + 0.15; else d.group.rotation.y = d.desc.yaw + d.desc.swing; }
       for (const t of game.things) if (was.taken.includes(t.item.key)) { t.taken = true; t.group.visible = false; }
       for (const l of game.levers) if (was.thrown.includes(l.lever.opens)) { l.thrown = true; l.swing = 1; l.handle.rotation.z = -0.55; }
+      for (const k of was.found ?? []) { const f = game.finds[k]; if (f) { f.taken = true; f.group.visible = false; } }
+      if (was.secret) game.secretFound();
       game.won = was.won;
       if (was.keys.length) ui.keysChanged([...game.keys]);
     }
@@ -568,8 +626,7 @@ export class WorldPlaces {
     if (b.life) for (const o of [b.life.birds?.mesh, b.life.flocks?.group, b.life.flames, b.life.beacon?.group, b.life.fireflies?.mesh]) if (o) this.o.scene.remove(o);
     if (b.play) {
       // (How its game stood, for when it is built again: its keys, the rooms found, the doors opened, the keys taken, the levers thrown.)
-      const g = b.play.game;
-      this.games.set(spec, { keys: [...g.keys], visited: [...g.visited], open: g.doors.filter((d) => d.open).map((d) => d.desc.way), taken: g.things.filter((t) => t.taken).map((t) => t.item.key), thrown: g.levers.filter((l) => l.thrown).map((l) => l.lever.opens), won: g.won });
+      this.games.set(spec, stateOf(b.play.game));
       this.o.scene.remove(b.play.group);
       const blockers = this.player?.blockers;
       if (blockers) for (const k of b.play.proxy.blockers) { const i = blockers.indexOf(k); if (i >= 0) blockers.splice(i, 1); }

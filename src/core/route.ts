@@ -93,6 +93,11 @@ export function wayOf(w: World, r: WorldRoute): Way { return gradeLine(w, r.line
 
 /** A line's way: its bed graded on the land the squares at a metre are made from (`wayOf`), as broad as `half` either side. */
 export function gradeLine(w: World, line: [number, number][], half = WAY.half): Way {
+  return { ...gradeWay(line, metreLand(w, line)), half };
+}
+
+/** The land as the squares at a metre are made from it (the world's tiles), about a line: the tiles it passes through made, and read. */
+export function metreLand(w: World, line: [number, number][]): (x: number, z: number) => number {
   const grid = { stride: TILE.stride, over: TILE.over, hx: w.plan.hx, hz: w.plan.hz }, reach = TILE.stride / 2 + TILE.over;
   const tx = Math.round((2 * w.plan.hx) / TILE.stride), tz = Math.round((2 * w.plan.hz) / TILE.stride), need = new Set<string>();
   for (const [x, z] of line) for (let j = 0; j < tz; j++) for (let i = 0; i < tx; i++) {
@@ -104,7 +109,7 @@ export function gradeLine(w: World, line: [number, number][], half = WAY.half): 
     const data: TileData = { i, j, ox: t.ox, oz: t.oz, x0: f.x0, z0: f.z0, cell: f.cell, nx: f.nx, nz: f.nz, data: f.data };
     return { t: data, f };
   });
-  return { ...gradeWay(line, (x, z) => tilesAt(read, grid, x, z)), half };
+  return (x, z) => tilesAt(read, grid, x, z);
 }
 
 /** One of a world's ways to be walked: what kind it is (a road and a track are cart tracks, a path a footpath), and its line. */

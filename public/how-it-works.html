@@ -268,7 +268,7 @@ footer.site a { margin: 0 6px; }
   <nav>
     <a href="index.html">Play</a>
     <a href="world.html">World</a>
-    <a class="wide-only" href="walk.html">Walk</a>
+    <a class="wide-only" href="place.html">One place</a>
     <a class="wide-only" href="lab/buildings.html">Buildings</a>
     <a href="how-it-works.html" aria-current="page">How it works</a>
   </nav>
@@ -748,7 +748,7 @@ footer.site a { margin: 0 6px; }
   <span class="sec-num">13</span>
   <h2>The land at a metre, and the world as the game</h2>
   <div class="prose">
-    <p class="lead-in">Today the game builds one place at a time, whole, and you go from one to another by loading a page. The direction is for the world itself to become the game: walk out of a valley, along a road, and into the next place. That needs the world's land at walking detail, a metre between points, and 6 × 10 kilometres at a metre is sixty million points, far too much to make at once.</p>
+    <p class="lead-in">The game opens on the world: you begin on a town's quay and walk out along a road into the next place, which is built as you come. (One place alone, built whole as every place once was, is still to be had, at <a href="place.html">place.html</a>, for making and checking places.) That needs the world's land at walking detail, a metre between points, and 6 × 10 kilometres at a metre is sixty million points, far too much to make at once.</p>
     <p>So the land is made in <strong>squares</strong>, 256 metres on a side, only where they are wanted, nearest first, in web workers (<code>src/core/stream.ts</code>). A square is the world's 5-metre tiles under it, with finer knolls and hollows laid on and a light wear by water and frost at a metre, faded out towards the square's edge. Along its edge a square is a plain function of where each point lies, which its neighbour shares, so the two meet exactly. A square takes about 0.4 seconds.</p>
     <p>Each square is then meshed only as finely as its distance calls for (<code>src/render/streamMesh.ts</code>): cut into right triangles that are split only where the ground departs from them by more than a tolerance, as Mapbox's Martini does it. Near squares are true to two centimetres; a kilometre off, to 1.6 metres. A skirt hangs from every square's edge to hide the slit where neighbours of different detail meet. Drag the walker below to see the rule at work.</p>
   </div>
@@ -762,7 +762,7 @@ footer.site a { margin: 0 6px; }
       </div>
       <p class="readout" id="st-read" aria-live="off">&nbsp;</p>
     </div>
-    <figcaption><b>Figure 14.</b> Squares of land about the walker (drag the red dot, or click where it should go), shaded by how finely each is meshed; the dashed red ring is the 700 metres within which squares are made. The rule is the walk page's own: 1.6 millimetres of tolerance for every metre between the walker and the nearest point of the square, rounded up to the next of seven levels, so 2 cm within 12.5 metres, 5 within 31, then 10, 20, 40 and 80 cm out to 62, 125, 250 and 500 metres, and 1.6 m beyond. Beyond the ring the world's coarse lattice stands in. The triangle count uses what was measured: a square's full lattice is 131,072 triangles, of which a mesh true to 2 cm keeps 84%, to 10 cm 53%, to 40 cm 19%, to 160 cm 1%. With the box ticked, squares within 150 metres split into four at half a metre, with tussocks, stones and rills.</figcaption>
+    <figcaption><b>Figure 14.</b> Squares of land about the walker (drag the red dot, or click where it should go), shaded by how finely each is meshed; the dashed red ring is the 700 metres within which squares are made. The rule is the game's own: 1.6 millimetres of tolerance for every metre between the walker and the nearest point of the square, rounded up to the next of seven levels, so 2 cm within 12.5 metres, 5 within 31, then 10, 20, 40 and 80 cm out to 62, 125, 250 and 500 metres, and 1.6 m beyond. Beyond the ring the world's coarse lattice stands in. The triangle count uses what was measured: a square's full lattice is 131,072 triangles, of which a mesh true to 2 cm keeps 84%, to 10 cm 53%, to 40 cm 19%, to 160 cm 1%. With the box ticked, squares within 150 metres split into four at half a metre, with tussocks, stones and rills.</figcaption>
   </figure>
   <div class="prose">
     <h3>Ways between places</h3>
@@ -773,11 +773,11 @@ footer.site a { margin: 0 6px; }
     <thead><tr><th>Step</th><th>What it means</th><th>Where it stands</th></tr></thead>
     <tbody>
       <tr><td>1. The game's body in the world</td><td>The walk and route pages move the game's own body over the streamed land, stopped by tree trunks and the sea</td><td><b>Done.</b> Walked from Halhaven to Strath Norith in 141 seconds, never more than 6 cm under the ground</td></tr>
-      <tr><td>2. Places built into the world</td><td>Within 1.5 km, a place is laid out and built in a worker and set into the land, the squares about it brought to meet its edge</td><td><b>Done for valley heads.</b> Islands, towns and mountain tops bring a sea, a coast or cloud the walk doesn't draw yet</td></tr>
-      <tr><td>3. One renderer</td><td>The game's sky, clouds, sea, occlusion, lamps and night used by the world as by a place</td><td>Not yet</td></tr>
-      <tr><td>4. The game in the world</td><td>Each place's locks, keys and goal; the maps; sound; ways joining every place, a boat for the sea</td><td>Not yet</td></tr>
-      <tr><td>5. The world's own light, water and rock</td><td>Sky light for the land between places; lakes and rivers; crags carved near the walker</td><td>Not yet</td></tr>
-      <tr><td>6. The world the default</td><td>The game's page opens on the world; single places stay for making and checking them</td><td>Not yet</td></tr>
+      <tr><td>2. Places built into the world</td><td>Within 1.5 km, a place is laid out and built in a worker and set into the land, the squares about it brought to meet its edge</td><td><b>Done for every kind.</b> Valley heads, islands, harbour towns and mountain tops</td></tr>
+      <tr><td>3. One renderer</td><td>The game's sky, clouds, sea, occlusion, lamps and night used by the world as by a place</td><td><b>Done for the sky and the air.</b> One code sets them up for both</td></tr>
+      <tr><td>4. The game in the world</td><td>Each place's locks, keys and goal; the maps; sound; ways joining every place, a boat for the sea</td><td><b>Done.</b> Each place played through where it stands, by the browser checks too</td></tr>
+      <tr><td>5. The world's own light, water and rock</td><td>Sky light for the land between places; lakes and rivers; crags carved near the walker</td><td><b>Lakes and rivers done.</b> The sky light and the crags not yet</td></tr>
+      <tr><td>6. The world the default</td><td>The game's page opens on the world; single places stay for making and checking them</td><td><b>Done</b> (December 2026). What you have done in a world is kept across a reload</td></tr>
     </tbody>
   </table></div>
 </section>
@@ -842,11 +842,11 @@ footer.site a { margin: 0 6px; }
       <tr><td>A dungeon furnished as one, low walls holding up the village's yards over its road</td><td>The curtain wall, gate, towers and a keep taller than them, on the land's own wooded high ground over the valley, its village set into the slope under it; a bailey with ranges, a well and a stair up to the walk; a chapel with a bell-cote; the dungeon is a room of the house</td></tr>
       <tr><td>Sound that has been listened to</td><td>Levels measured in a headless browser</td></tr>
       <tr><td>Frames timed everywhere</td><td>Valleys and towns timed on a desktop graphics card; an island only seen running at the browser's cap in one person's browser; the WebGL 2 fallback not timed; an iPad not tried since the cliffs, trees, clouds and water went in</td></tr>
-      <tr><td>The world as the game</td><td>Steps 1 and 2 of 6 (section 13); places are still entered one page at a time</td></tr>
+      <tr><td>The world as the game, whole</td><td>Five of its six steps (section 13): the land between places has no light of the sky worked out for it, and no crags carved near the walker; two places standing at once ask more memory of a machine than one place did</td></tr>
     </tbody>
   </table></div>
   <div class="prose">
-    <p>Within those limits there's a lot to walk. The best way to see how it works is to open <a href="index.html">the tool</a>, press <kbd>V</kbd> and fly up over the place you were given, or open <a href="world.html">the world page</a> and pick one.</p>
+    <p>Within those limits there's a lot to walk. The best way to see how it works is to open <a href="index.html">the tool</a>, press <kbd>V</kbd> and fly up over the town you begin in, or open <a href="world.html">the world page</a> and pick a place to go to.</p>
   </div>
 </section>
 
@@ -855,7 +855,7 @@ footer.site a { margin: 0 6px; }
 
 <footer class="site">
   Dungeons, places for adventure · this tour written November 2026 · <a href="https://github.com/klaine/dungeons">Source on GitHub</a> ·
-  <a href="index.html">Play</a><a href="world.html">World</a><a href="https://github.com/klaine/dungeons/tree/HEAD/docs">Design documents</a>
+  <a href="index.html">Play</a><a href="world.html">World</a><a href="place.html">One place</a><a href="https://github.com/klaine/dungeons/tree/HEAD/docs">Design documents</a>
 </footer>
 <script>
 // Theme toggle (remembered where storage works), contents highlighting, and small helpers for the figures.
@@ -1449,7 +1449,7 @@ function svgPoint(svg, ev) {
   var LEVELS = [0.02, 0.05, 0.1, 0.2, 0.4, 0.8, 1.6];
   var KEEP = [0.84, 0.68, 0.53, 0.36, 0.19, 0.06, 0.01];       // share of a square's 131,072 triangles kept, as measured
   var FULL = 131072, NEAR = 700, FINE_NEAR = 150;
-  // As the walk page chooses: 1.6 mm for every metre off, rounded up to the next level.
+  // As the game chooses: 1.6 mm for every metre off, rounded up to the next level.
   function levelFor(d) { var want = Math.max(0.02, d * 0.0016); for (var k = 0; k < LEVELS.length; k++) if (LEVELS[k] >= want) return k; return LEVELS.length - 1; }
   function distRect(px, pz, x0, z0, size) { var dx = Math.max(x0 - px, 0, px - (x0 + size)), dz = Math.max(z0 - pz, 0, pz - (z0 + size)); return Math.hypot(dx, dz); }
   var walker = [COLS * SQ / 2 + 40, ROWS * SQ / 2 - 30], fine = false;
